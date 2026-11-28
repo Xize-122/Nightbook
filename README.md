@@ -38,9 +38,25 @@ export ANDROID_HOME=/path/to/android-sdk
 - 交易、待办、复盘记录不会因消息筛选被删除。
 - 这个仓库是个人项目，包含同人角色设定与本地素材说明；请勿直接公开再分发角色原画或素材。
 
-## 版本
+## 版本与构建产物
 
-当前归档版本为 `0.3.9.1`。历史构建 APK 不在此仓库中。
+当前归档版本为 `0.3.9.1`。
+
+- 最新 APK：`artifacts/apk/Nightbook-v0.3.9.1-debug.apk`
+- 历史 APK：`artifacts/apk/history/`
+- APK 清单与 SHA256：`artifacts/apk/APK清单与SHA256.md`
+- 最新版指针：`artifacts/apk/LATEST.txt`
+
+## 归档内容
+
+- 会话可读稿：`docs/session/会话记录.md`
+- 完整会话事件：`docs/session/session.v4.jsonl` 与 `.zstd`
+- 会话统计：`docs/session/会话统计.md`
+- 构建与 lint：`docs/verification/`
+- 环境说明：`docs/environment/environment-and-build.md`
+- 归档说明：`docs/ARCHIVE.md`
+
+会话记录包含本机路径、手机操作、通知/账单等个人信息；仓库为私有，请勿公开分享。
 
 ## Notice
 

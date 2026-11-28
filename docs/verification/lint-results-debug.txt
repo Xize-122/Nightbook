@@ -1,0 +1,19 @@
+/root/workspace/Nightbook/app/src/main/res/values/strings.xml:116: Warning: The resource R.string.permission_listener_rebind_requested appears to be unused [UnusedResources]
+    <string name="permission_listener_rebind_requested">已请求重连通知监听，等系统把服务接回来。</string>
+            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+   Explanation for issues of type "UnusedResources":
+   Unused resources make applications larger and slow down builds.
+
+
+   The unused resource check can ignore tests. If you want to include
+   resources that are only referenced from tests, consider packaging them in a
+   test source set instead.
+
+   You can include test sources in the unused resource check by setting the
+   system property lint.unused-resources.include-tests =true, and to exclude
+   them (usually for performance reasons), use
+   lint.unused-resources.exclude-tests =true.
+   ,
+
+0 errors, 1 warnings

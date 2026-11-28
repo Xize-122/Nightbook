@@ -1,0 +1,6 @@
+*.apk binary
+*.zip binary
+*.jsonl binary
+*.zstd binary
+*.webp binary
+*.jar binary
