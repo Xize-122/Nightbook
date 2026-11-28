@@ -1,0 +1,1371 @@
+package com.nazuna.nightbook.ui.screens
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.nazuna.nightbook.R
+import com.nazuna.nightbook.data.AppPrefs
+import com.nazuna.nightbook.data.ImageSlot
+import com.nazuna.nightbook.data.NightbookDatabase
+import com.nazuna.nightbook.data.NotificationParser
+import com.nazuna.nightbook.data.SmartBillParser
+import com.nazuna.nightbook.data.TodoEntity
+import com.nazuna.nightbook.data.TransactionEntity
+import com.nazuna.nightbook.review.PhoneStats
+import com.nazuna.nightbook.review.PhoneStatsCollector
+import com.nazuna.nightbook.ui.NightInk
+import com.nazuna.nightbook.ui.NightbookCard
+import com.nazuna.nightbook.ui.NightbookSlotImage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.roundToLong
+
+private const val DAY_MILLIS = 24L * 60L * 60L * 1000L
+private const val DOMAIN_WORK = "WORK"
+private const val DOMAIN_LIFE = "LIFE"
+
+@Composable
+internal fun HomeScreen(
+    reviewFailureReason: String?,
+    reviewCatchUpRunning: Boolean,
+    onRetryReview: () -> Unit,
+    onNotify: (String) -> Unit,
+    onOpenChat: () -> Unit = {},
+) {
+    val context = LocalContext.current
+    val prefs = remember(context) { AppPrefs(context.applicationContext) }
+    val dao = remember(context) { NightbookDatabase.get(context.applicationContext).dao() }
+    val scope = rememberCoroutineScope()
+
+    val now = remember { System.currentTimeMillis() }
+    val recentTransactions by remember(dao) {
+        dao.observeTransactions(now - DAY_MILLIS, now)
+    }.collectAsState(initial = emptyList())
+    val pendingTransactions by remember(dao) {
+        dao.observePendingTransactions()
+    }.collectAsState(initial = emptyList())
+    val pendingTodos by remember(dao) {
+        dao.observePendingTodos()
+    }.collectAsState(initial = emptyList())
+    val latestReview by remember(dao) {
+        dao.observeLatestDailyReview()
+    }.collectAsState(initial = null)
+
+    var tomorrowSelected by rememberSaveable { mutableStateOf(false) }
+    val selectedDate = remember(tomorrowSelected) {
+        LocalDate.now().plusDays(if (tomorrowSelected) 1L else 0L)
+    }
+    val tasks by remember(dao, selectedDate) {
+        dao.observeOpenAndDoneTodos(selectedDate.toString())
+    }.collectAsState(initial = emptyList())
+
+    var phoneStats by remember { mutableStateOf<PhoneStats?>(null) }
+    LaunchedEffect(Unit) {
+        phoneStats = PhoneStatsCollector.collect(context)
+    }
+
+    val expense24h = recentTransactions
+        .filter { it.type == "EXPENSE" && it.status != "IGNORED" }
+        .sumOf { it.amount }
+    val bubbleText = latestReview?.summary
+        ?.trim()
+        ?.takeIf { it.isNotBlank() }
+        ?.let { summary ->
+            if (summary.length > 96) summary.take(96).trimEnd() + "…" else summary
+        }
+        ?: dynamicQuip(
+            context = context,
+            expense = expense24h,
+            screenMinutes = phoneStats?.todayScreenMinutes,
+            hour = LocalTime.now().hour,
+        )
+
+    var editingTransaction by remember { mutableStateOf<TransactionEntity?>(null) }
+    var editingTodo by remember { mutableStateOf<TodoEntity?>(null) }
+    var addingTodo by remember { mutableStateOf(false) }
+    var breakingDownTodo by remember { mutableStateOf<TodoEntity?>(null) }
+
+    val failureMessage = stringResource(R.string.common_operation_failed)
+    val txConfirmed = stringResource(R.string.home_tx_confirmed)
+    val txIgnored = stringResource(R.string.home_tx_ignored)
+    val todoConfirmed = stringResource(R.string.home_todo_confirmed)
+    val todoIgnored = stringResource(R.string.home_todo_ignored)
+    val todoDone = stringResource(R.string.home_todo_done)
+    val todoReopened = stringResource(R.string.home_todo_reopened)
+    val copySuccess = stringResource(R.string.home_copy_success)
+    val copyEmpty = stringResource(R.string.home_copy_empty)
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 132.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item(key = "home-title") {
+            Text(
+                text = stringResource(R.string.tab_home),
+                color = NightInk.text,
+                style = MaterialTheme.typography.headlineMedium.copy(
+                    fontWeight = FontWeight.Light,
+                    letterSpacing = 2.sp,
+                ),
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = buildString {
+                    append(LocalDate.now().format(DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.SIMPLIFIED_CHINESE)))
+                    append(" · ")
+                    append(context.getString(R.string.home_kicker))
+                },
+                color = NightInk.muted,
+                style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.8.sp),
+            )
+        }
+
+        if (!reviewFailureReason.isNullOrBlank()) {
+            item(key = "home-review-failure") {
+                ReviewFailureStrip(
+                    reason = reviewFailureReason,
+                    running = reviewCatchUpRunning,
+                    onRetry = onRetryReview,
+                )
+            }
+        }
+
+        item(key = "home-hero") {
+            CharacterHero(
+                prefs = prefs,
+                bubbleText = bubbleText,
+                onClick = onOpenChat,
+            )
+        }
+
+        item(key = "home-metrics") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                MetricPill(
+                    label = stringResource(R.string.home_spend_24h),
+                    value = stringResource(R.string.home_money_format, money(expense24h)),
+                    accent = NightInk.rose,
+                    modifier = Modifier.weight(1f),
+                )
+                MetricPill(
+                    label = stringResource(R.string.home_screen_today),
+                    value = phoneStats?.let {
+                        stringResource(R.string.home_minutes_format, it.todayScreenMinutes)
+                    } ?: "…",
+                    accent = NightInk.work,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+
+        item(key = "home-inbox-heading") {
+            SectionHeading(
+                title = stringResource(R.string.home_inbox_title),
+                subtitle = stringResource(
+                    R.string.home_inbox_meta,
+                    pendingTransactions.size,
+                    pendingTodos.size,
+                ),
+            )
+        }
+
+        if (pendingTransactions.isEmpty() && pendingTodos.isEmpty()) {
+            item(key = "home-inbox-empty") {
+                EmptyHint(stringResource(R.string.home_inbox_empty))
+            }
+        } else {
+            items(pendingTransactions, key = { "pending-tx-${it.id}" }) { transaction ->
+                PendingTransactionCard(
+                    transaction = transaction,
+                    onEdit = { editingTransaction = transaction },
+                    onConfirm = {
+                        runDbAction(
+                            scope = scope,
+                            success = txConfirmed,
+                            failure = failureMessage,
+                            onNotify = onNotify,
+                        ) {
+                            dao.setTransactionStatus(transaction.id, "CONFIRMED")
+                        }
+                    },
+                    onIgnore = {
+                        runDbAction(
+                            scope = scope,
+                            success = txIgnored,
+                            failure = failureMessage,
+                            onNotify = onNotify,
+                        ) {
+                            dao.setTransactionStatus(transaction.id, "IGNORED")
+                        }
+                    },
+                )
+            }
+            items(pendingTodos, key = { "pending-todo-${it.id}" }) { todo ->
+                PendingTodoCard(
+                    todo = todo,
+                    onEdit = { editingTodo = todo },
+                    onBreakdown = { breakingDownTodo = todo },
+                    onConfirm = {
+                        runDbAction(
+                            scope = scope,
+                            success = todoConfirmed,
+                            failure = failureMessage,
+                            onNotify = onNotify,
+                        ) {
+                            dao.setTodoStatus(todo.id, "ACTIVE")
+                        }
+                    },
+                    onIgnore = {
+                        runDbAction(
+                            scope = scope,
+                            success = todoIgnored,
+                            failure = failureMessage,
+                            onNotify = onNotify,
+                        ) {
+                            dao.setTodoStatus(todo.id, "IGNORED")
+                        }
+                    },
+                )
+            }
+        }
+
+        item(key = "home-tasks-heading") {
+            Column {
+                SectionHeading(
+                    title = stringResource(R.string.home_tasks_title),
+                    subtitle = null,
+                    trailing = {
+                        TextButton(
+                            onClick = {
+                                val copied = copyTodos(
+                                    context = context,
+                                    tasks = tasks,
+                                )
+                                onNotify(if (copied) copySuccess else copyEmpty)
+                            },
+                        ) {
+                            Text(
+                                text = stringResource(R.string.home_copy_todos),
+                                color = NightInk.work,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                    },
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !tomorrowSelected,
+                        onClick = { tomorrowSelected = false },
+                        label = { Text(stringResource(R.string.home_tasks_today)) },
+                    )
+                    FilterChip(
+                        selected = tomorrowSelected,
+                        onClick = { tomorrowSelected = true },
+                        label = { Text(stringResource(R.string.home_tasks_tomorrow)) },
+                    )
+                }
+            }
+        }
+
+        if (tasks.isEmpty()) {
+            item(key = "home-tasks-empty") {
+                EmptyHint(stringResource(R.string.home_tasks_empty))
+            }
+        } else {
+            items(tasks, key = { "task-${it.id}" }) { todo ->
+                TaskRow(
+                    todo = todo,
+                    onBreakdown = { breakingDownTodo = todo },
+                    onToggle = { done ->
+                        runDbAction(
+                            scope = scope,
+                            success = if (done) todoDone else todoReopened,
+                            failure = failureMessage,
+                            onNotify = onNotify,
+                        ) {
+                            dao.setTodoStatus(todo.id, if (done) "DONE" else "ACTIVE")
+                        }
+                    },
+                )
+            }
+        }
+
+        item(key = "home-add-todo") {
+            TextButton(
+                onClick = { addingTodo = true },
+                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.home_add_todo),
+                    color = NightInk.rose,
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        }
+    }
+
+    editingTransaction?.let { transaction ->
+        TransactionEditorDialog(
+            title = stringResource(R.string.tx_edit_title),
+            existing = transaction,
+            onDismiss = { editingTransaction = null },
+            onNotify = onNotify,
+        )
+    }
+
+    editingTodo?.let { todo ->
+        TodoEditorDialog(
+            existing = todo,
+            date = todo.date,
+            initialDomain = todo.domain,
+            onDismiss = { editingTodo = null },
+            onNotify = onNotify,
+        )
+    }
+
+    if (addingTodo) {
+        TodoEditorDialog(
+            existing = null,
+            date = selectedDate.toString(),
+            initialDomain = DOMAIN_WORK,
+            onDismiss = { addingTodo = false },
+            onNotify = onNotify,
+        )
+    }
+
+    breakingDownTodo?.let { todo ->
+        TaskBreakdownDialog(
+            todo = todo,
+            onDismiss = { breakingDownTodo = null },
+            onNotify = onNotify,
+        )
+    }
+}
+
+@Composable
+private fun ReviewFailureStrip(
+    reason: String,
+    running: Boolean,
+    onRetry: () -> Unit,
+) {
+    NightbookCard(
+        color = NightInk.warning.copy(alpha = 0.12f),
+        borderColor = NightInk.warning.copy(alpha = 0.45f),
+    ) {
+        Text(
+            text = stringResource(R.string.home_retry_title),
+            color = NightInk.warning,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = reason,
+            color = NightInk.text.copy(alpha = 0.8f),
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(6.dp))
+        TextButton(
+            onClick = onRetry,
+            enabled = !running,
+            contentPadding = PaddingValues(0.dp),
+        ) {
+            Text(
+                text = if (running) {
+                    stringResource(R.string.home_retry_running)
+                } else {
+                    stringResource(R.string.home_retry_action)
+                },
+                color = if (running) NightInk.muted else NightInk.warning,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+            )
+        }
+    }
+}
+
+@Composable
+private fun CharacterHero(
+    prefs: AppPrefs,
+    bubbleText: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(86.dp)
+                .background(NightInk.rose.copy(alpha = 0.13f), CircleShape)
+                .padding(4.dp)
+                .border(1.dp, NightInk.rose.copy(alpha = 0.78f), CircleShape),
+        ) {
+            NightbookSlotImage(
+                slot = ImageSlot.AVATAR,
+                prefs = prefs,
+                contentDescription = stringResource(R.string.avatar_description),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape),
+                contentScale = ContentScale.Crop,
+            )
+        }
+        Spacer(Modifier.width(14.dp))
+        NightbookCard(modifier = Modifier.weight(1f)) {
+            Text(
+                text = stringResource(R.string.brand_character),
+                color = NightInk.rose,
+                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.5.sp),
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = bubbleText,
+                color = NightInk.text,
+                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                maxLines = 5,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MetricPill(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(18.dp)
+    Surface(
+        color = NightInk.card,
+        shape = shape,
+        modifier = modifier.border(1.dp, accent.copy(alpha = 0.25f), shape),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)) {
+            Text(
+                text = label,
+                color = NightInk.muted,
+                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = value,
+                color = accent,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SectionHeading(
+    title: String,
+    subtitle: String?,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = NightInk.text,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    color = NightInk.muted,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        }
+        trailing?.invoke()
+    }
+}
+
+@Composable
+private fun EmptyHint(text: String) {
+    NightbookCard {
+        Text(
+            text = text,
+            color = NightInk.muted,
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+}
+
+@Composable
+private fun PendingTransactionCard(
+    transaction: TransactionEntity,
+    onEdit: () -> Unit,
+    onConfirm: () -> Unit,
+    onIgnore: () -> Unit,
+) {
+    val income = transaction.type == "INCOME"
+    val accent = if (income) NightInk.work else NightInk.rose
+    NightbookCard {
+        Column(modifier = Modifier.clickable(onClick = onEdit)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        DomainTag(
+                            label = if (income) stringResource(R.string.quick_income) else stringResource(R.string.quick_expense),
+                            color = accent,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = transaction.category,
+                            color = NightInk.muted,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = transaction.merchant.ifBlank { stringResource(R.string.unknown_merchant) },
+                        color = NightInk.text,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = "${transaction.channel} · ${formatDateTime(transaction.timestamp)}",
+                        color = NightInk.muted,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = (if (income) "+" else "-") + "¥" + money(transaction.amount),
+                    color = accent,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            TextButton(onClick = onIgnore) {
+                Text(stringResource(R.string.home_ignore), color = NightInk.muted)
+            }
+            TextButton(onClick = onConfirm) {
+                Text(stringResource(R.string.home_confirm), color = NightInk.healthy)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PendingTodoCard(
+    todo: TodoEntity,
+    onEdit: () -> Unit,
+    onBreakdown: () -> Unit,
+    onConfirm: () -> Unit,
+    onIgnore: () -> Unit,
+) {
+    val accent = domainColor(todo.domain)
+    NightbookCard {
+        Column(modifier = Modifier.clickable(onClick = onEdit)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                DomainTag(label = domainLabel(todo.domain), color = accent)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.home_ai_todo_tag),
+                    color = NightInk.muted,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                Spacer(Modifier.width(8.dp))
+                PriorityTag(priority = todo.priority)
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = todo.title,
+                color = NightInk.text,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (todo.firstStepHint.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = stringResource(R.string.todo_first_step, todo.firstStepHint),
+                    color = NightInk.rose,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = todo.date,
+                color = NightInk.muted,
+                style = MaterialTheme.typography.labelSmall,
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            TextButton(onClick = onBreakdown) {
+                Text(stringResource(R.string.home_breakdown), color = NightInk.life)
+            }
+            TextButton(onClick = onIgnore) {
+                Text(stringResource(R.string.home_ignore), color = NightInk.muted)
+            }
+            TextButton(onClick = onConfirm) {
+                Text(stringResource(R.string.home_confirm), color = NightInk.healthy)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TaskRow(
+    todo: TodoEntity,
+    onBreakdown: () -> Unit,
+    onToggle: (Boolean) -> Unit,
+) {
+    val done = todo.status == "DONE"
+    val accent = domainColor(todo.domain)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(NightInk.card.copy(alpha = 0.72f))
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(
+            checked = done,
+            onCheckedChange = onToggle,
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = todo.title,
+                color = if (done) NightInk.muted else NightInk.text,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    textDecoration = if (done) TextDecoration.LineThrough else null,
+                ),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!done && todo.firstStepHint.isNotBlank()) {
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = stringResource(R.string.todo_first_step, todo.firstStepHint),
+                    color = NightInk.muted,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(2.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                DomainTag(label = domainLabel(todo.domain), color = accent)
+                Spacer(Modifier.width(6.dp))
+                PriorityTag(priority = todo.priority)
+            }
+        }
+        if (!done) {
+            TextButton(
+                onClick = onBreakdown,
+                contentPadding = PaddingValues(horizontal = 4.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.home_breakdown),
+                    color = NightInk.life,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PriorityTag(priority: String) {
+    val (label, color) = when (priority) {
+        "HIGH" -> stringResource(R.string.todo_priority_high) to NightInk.rose
+        "LOW" -> stringResource(R.string.todo_priority_low) to NightInk.muted
+        else -> stringResource(R.string.todo_priority_medium) to NightInk.work
+    }
+    Text(
+        text = label,
+        color = color,
+        style = MaterialTheme.typography.labelSmall,
+    )
+}
+
+@Composable
+private fun DomainTag(label: String, color: Color) {
+    val shape = RoundedCornerShape(50)
+    Text(
+        text = label,
+        color = color,
+        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.5.sp),
+        modifier = Modifier
+            .clip(shape)
+            .background(color.copy(alpha = 0.12f))
+            .border(1.dp, color.copy(alpha = 0.28f), shape)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+    )
+}
+
+@Composable
+private fun domainLabel(domain: String): String =
+    if (domain == DOMAIN_WORK) stringResource(R.string.tag_work) else stringResource(R.string.tag_life)
+
+private fun domainColor(domain: String): Color =
+    if (domain == DOMAIN_WORK) NightInk.work else NightInk.life
+
+@Composable
+internal fun TransactionEditorDialog(
+    title: String,
+    existing: TransactionEntity?,
+    onDismiss: () -> Unit,
+    onNotify: (String) -> Unit,
+    initialSmartText: String = "",
+    initialAmountText: String = "",
+    initialMerchant: String = "",
+    initialType: String = "EXPENSE",
+    initialCategory: String = "其他",
+    initialHint: String = "",
+    showSmartAssist: Boolean = true,
+    defaultChannel: String = "手动记账",
+) {
+    val context = LocalContext.current
+    val dao = remember(context) { NightbookDatabase.get(context.applicationContext).dao() }
+    val scope = rememberCoroutineScope()
+    val focusRequester = remember { FocusRequester() }
+
+    var smartText by rememberSaveable(existing?.id) {
+        mutableStateOf(initialSmartText.take(1_200))
+    }
+    var appliedSmartText by rememberSaveable(existing?.id) { mutableStateOf("") }
+    var amountText by rememberSaveable(existing?.id) {
+        mutableStateOf(existing?.amount?.let(::editableAmount) ?: initialAmountText)
+    }
+    var merchant by rememberSaveable(existing?.id) {
+        mutableStateOf(existing?.merchant ?: initialMerchant)
+    }
+    var type by rememberSaveable(existing?.id) {
+        mutableStateOf(existing?.type ?: initialType.takeIf {
+            it == NotificationParser.TYPE_EXPENSE || it == NotificationParser.TYPE_INCOME
+        } ?: NotificationParser.TYPE_EXPENSE)
+    }
+    var category by rememberSaveable(existing?.id) {
+        mutableStateOf(
+            existing?.category?.takeIf { it in SmartBillParser.CATEGORIES }
+                ?: initialCategory.takeIf { it in SmartBillParser.CATEGORIES }
+                ?: "其他",
+        )
+    }
+    var saving by remember { mutableStateOf(false) }
+    var saveFailed by remember { mutableStateOf(false) }
+
+    val amount = amountText.toDoubleOrNull()
+    val canSave = amount != null && amount.isFinite() && amount > 0.0 && !saving
+    val categories = SmartBillParser.CATEGORIES
+    val parsedSmartBill = remember(smartText, existing) {
+        if (existing == null && smartText.isNotBlank()) {
+            SmartBillParser.parse(smartText)
+        } else {
+            null
+        }
+    }
+    val savedMessage = stringResource(if (existing == null) R.string.tx_saved else R.string.tx_updated)
+    val saveFailedMessage = stringResource(R.string.tx_save_failed)
+    val deletedMessage = stringResource(R.string.tx_deleted)
+    val deleteFailedMessage = stringResource(R.string.common_operation_failed)
+
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+    }
+
+    LaunchedEffect(smartText) {
+        if (existing != null) return@LaunchedEffect
+        if (smartText.isBlank()) {
+            appliedSmartText = ""
+            return@LaunchedEffect
+        }
+        if (smartText == appliedSmartText) return@LaunchedEffect
+        val parsed = SmartBillParser.parse(smartText)
+        parsed.amount?.let { amountText = editableAmount(it) }
+        type = parsed.type
+        if (parsed.merchant.isNotBlank()) merchant = parsed.merchant.take(60)
+        if (parsed.category in SmartBillParser.CATEGORIES) category = parsed.category
+        appliedSmartText = smartText
+        saveFailed = false
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        containerColor = NightInk.card.copy(alpha = 1f),
+        title = {
+            Text(
+                text = title,
+                color = NightInk.text,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
+            )
+        },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                if (existing == null && initialHint.isNotBlank()) {
+                    Text(
+                        text = initialHint,
+                        color = NightInk.rose,
+                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
+                    )
+                    Spacer(Modifier.height(12.dp))
+                }
+                if (showSmartAssist && existing == null) {
+                    OutlinedTextField(
+                        value = smartText,
+                        onValueChange = { candidate ->
+                            smartText = candidate.take(1_200)
+                            saveFailed = false
+                        },
+                        label = { Text(stringResource(R.string.smart_bill_label)) },
+                        placeholder = { Text(stringResource(R.string.smart_bill_placeholder)) },
+                        minLines = 1,
+                        maxLines = 3,
+                        trailingIcon = {
+                            TextButton(
+                                onClick = {
+                                    val clipboard = context.getSystemService(ClipboardManager::class.java)
+                                    val item = clipboard?.primaryClip
+                                        ?.takeIf { it.itemCount > 0 }
+                                        ?.getItemAt(0)
+                                    val pasted = item?.coerceToText(context)?.toString()
+                                        ?.trim()
+                                        .orEmpty()
+                                    if (pasted.isNotBlank()) {
+                                        smartText = pasted.take(1_200)
+                                        saveFailed = false
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 4.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.smart_bill_paste),
+                                    color = NightInk.work,
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (smartText.isNotBlank()) {
+                        Spacer(Modifier.height(5.dp))
+                        Text(
+                            text = if (parsedSmartBill?.amount != null) {
+                                stringResource(R.string.smart_bill_recognized)
+                            } else {
+                                stringResource(R.string.smart_bill_need_amount)
+                            },
+                            color = if (parsedSmartBill?.amount != null) NightInk.healthy else NightInk.muted,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = type == NotificationParser.TYPE_EXPENSE,
+                        onClick = { type = NotificationParser.TYPE_EXPENSE },
+                        label = { Text(stringResource(R.string.quick_expense)) },
+                    )
+                    FilterChip(
+                        selected = type == NotificationParser.TYPE_INCOME,
+                        onClick = { type = NotificationParser.TYPE_INCOME },
+                        label = { Text(stringResource(R.string.quick_income)) },
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = { candidate ->
+                        if (candidate.length <= 12 && AMOUNT_INPUT.matches(candidate)) {
+                            amountText = candidate
+                            saveFailed = false
+                        }
+                    },
+                    label = { Text(stringResource(R.string.quick_amount)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester),
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = merchant,
+                    onValueChange = { merchant = it.take(60) },
+                    label = { Text(stringResource(R.string.quick_merchant)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = stringResource(R.string.quick_category),
+                    color = NightInk.muted,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    categories.forEach { option ->
+                        FilterChip(
+                            selected = category == option,
+                            onClick = { category = option },
+                            label = { Text(option) },
+                        )
+                    }
+                }
+                if (saveFailed) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = saveFailedMessage,
+                        color = NightInk.warning,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                if (existing != null) {
+                    Spacer(Modifier.height(12.dp))
+                    TextButton(
+                        onClick = {
+                            saving = true
+                            scope.launch {
+                                val deleted = runCatching {
+                                    withContext(Dispatchers.IO) { dao.deleteTransaction(existing.id) }
+                                }.isSuccess
+                                saving = false
+                                if (deleted) {
+                                    onNotify(deletedMessage)
+                                    onDismiss()
+                                } else {
+                                    onNotify(deleteFailedMessage)
+                                    saveFailed = true
+                                }
+                            }
+                        },
+                        enabled = !saving,
+                        contentPadding = PaddingValues(0.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.tx_delete),
+                            color = NightInk.warning,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val entered = amountText.toDoubleOrNull() ?: return@Button
+                    if (!entered.isFinite() || entered <= 0.0) return@Button
+                    saving = true
+                    saveFailed = false
+                    val rounded = (entered * 100.0).roundToLong() / 100.0
+                    val merchantValue = merchant.trim().ifBlank {
+                        context.getString(R.string.quick_manual_merchant)
+                    }
+                    scope.launch {
+                        val saved = try {
+                            withContext(Dispatchers.IO) {
+                                if (existing == null) {
+                                    dao.insertTransaction(
+                                        TransactionEntity(
+                                            amount = rounded,
+                                            type = type,
+                                            merchant = merchantValue,
+                                            category = category,
+                                            channel = defaultChannel,
+                                            status = "CONFIRMED",
+                                            timestamp = System.currentTimeMillis(),
+                                        ),
+                                    )
+                                } else {
+                                    dao.updateTransaction(
+                                        existing.copy(
+                                            amount = rounded,
+                                            type = type,
+                                            merchant = merchantValue,
+                                            category = category,
+                                        ),
+                                    )
+                                }
+                            }
+                            true
+                        } catch (_: Exception) {
+                            false
+                        }
+                        if (saved) {
+                            onNotify(savedMessage)
+                            onDismiss()
+                        } else {
+                            saving = false
+                            saveFailed = true
+                        }
+                    }
+                },
+                enabled = canSave,
+            ) {
+                Text(
+                    text = if (saving) {
+                        stringResource(R.string.quick_saving)
+                    } else if (existing == null) {
+                        stringResource(R.string.smart_confirm_entry)
+                    } else {
+                        stringResource(R.string.common_save)
+                    },
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !saving,
+            ) {
+                Text(stringResource(R.string.quick_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+internal fun TodoEditorDialog(
+    existing: TodoEntity?,
+    date: String,
+    initialDomain: String,
+    onDismiss: () -> Unit,
+    onNotify: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val dao = remember(context) { NightbookDatabase.get(context.applicationContext).dao() }
+    val scope = rememberCoroutineScope()
+    val focusRequester = remember { FocusRequester() }
+
+    var title by rememberSaveable(existing?.id) { mutableStateOf(existing?.title.orEmpty()) }
+    var domain by rememberSaveable(existing?.id) {
+        mutableStateOf(existing?.domain ?: initialDomain)
+    }
+    var saving by remember { mutableStateOf(false) }
+    var saveFailed by remember { mutableStateOf(false) }
+
+    val canSave = title.isNotBlank() && !saving
+    val savedMessage = stringResource(if (existing == null) R.string.home_todo_saved else R.string.home_todo_updated)
+    val failureMessage = stringResource(R.string.common_operation_failed)
+    val deletedMessage = stringResource(R.string.home_todo_deleted)
+
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        containerColor = NightInk.card.copy(alpha = 1f),
+        title = {
+            Text(
+                text = stringResource(
+                    if (existing == null) R.string.todo_dialog_add_title else R.string.todo_dialog_edit_title,
+                ),
+                color = NightInk.text,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
+            )
+        },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { candidate ->
+                        title = candidate.take(120)
+                        saveFailed = false
+                    },
+                    label = { Text(stringResource(R.string.todo_dialog_title_label)) },
+                    singleLine = false,
+                    maxLines = 3,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester),
+                )
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = stringResource(R.string.todo_dialog_domain_label),
+                    color = NightInk.muted,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = domain == DOMAIN_WORK,
+                        onClick = { domain = DOMAIN_WORK },
+                        label = { Text(stringResource(R.string.tag_work)) },
+                    )
+                    FilterChip(
+                        selected = domain == DOMAIN_LIFE,
+                        onClick = { domain = DOMAIN_LIFE },
+                        label = { Text(stringResource(R.string.tag_life)) },
+                    )
+                }
+                if (saveFailed) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = failureMessage,
+                        color = NightInk.warning,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                if (existing != null) {
+                    Spacer(Modifier.height(12.dp))
+                    TextButton(
+                        onClick = {
+                            saving = true
+                            scope.launch {
+                                val deleted = runCatching {
+                                    withContext(Dispatchers.IO) { dao.deleteTodo(existing.id) }
+                                }.isSuccess
+                                saving = false
+                                if (deleted) {
+                                    onNotify(deletedMessage)
+                                    onDismiss()
+                                } else {
+                                    onNotify(failureMessage)
+                                    saveFailed = true
+                                }
+                            }
+                        },
+                        enabled = !saving,
+                        contentPadding = PaddingValues(0.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.todo_delete),
+                            color = NightInk.warning,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (title.isBlank()) return@Button
+                    saving = true
+                    saveFailed = false
+                    scope.launch {
+                        val saved = try {
+                            withContext(Dispatchers.IO) {
+                                if (existing == null) {
+                                    dao.insertTodo(
+                                        TodoEntity(
+                                            title = title.trim(),
+                                            domain = domain,
+                                            status = "ACTIVE",
+                                            date = date,
+                                        ),
+                                    )
+                                } else {
+                                    dao.updateTodo(
+                                        existing.copy(
+                                            title = title.trim(),
+                                            domain = domain,
+                                        ),
+                                    )
+                                }
+                            }
+                            true
+                        } catch (_: Exception) {
+                            false
+                        }
+                        if (saved) {
+                            onNotify(savedMessage)
+                            onDismiss()
+                        } else {
+                            saving = false
+                            saveFailed = true
+                        }
+                    }
+                },
+                enabled = canSave,
+            ) {
+                Text(
+                    text = if (saving) {
+                        stringResource(R.string.quick_saving)
+                    } else {
+                        stringResource(if (existing == null) R.string.quick_save else R.string.common_save)
+                    },
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !saving,
+            ) {
+                Text(stringResource(R.string.quick_cancel))
+            }
+        },
+    )
+}
+
+private fun runDbAction(
+    scope: CoroutineScope,
+    success: String,
+    failure: String,
+    onNotify: (String) -> Unit,
+    action: suspend () -> Unit,
+) {
+    scope.launch {
+        val ok = runCatching {
+            withContext(Dispatchers.IO) { action() }
+        }.isSuccess
+        onNotify(if (ok) success else failure)
+    }
+}
+
+private fun copyTodos(context: Context, tasks: List<TodoEntity>): Boolean {
+    if (tasks.isEmpty()) return false
+    val work = tasks.filter { it.domain == DOMAIN_WORK }
+    val life = tasks.filter { it.domain == DOMAIN_LIFE }
+    fun render(rows: List<TodoEntity>): String {
+        if (rows.isEmpty()) return context.getString(R.string.home_copy_none)
+        return rows.joinToString("\n") { todo ->
+            val mark = if (todo.status == "DONE") "x" else " "
+            "- [$mark] ${todo.title}"
+        }
+    }
+    val text = buildString {
+        appendLine(context.getString(R.string.home_copy_work_header))
+        appendLine(render(work))
+        appendLine()
+        appendLine(context.getString(R.string.home_copy_life_header))
+        appendLine(render(life))
+    }.trimEnd()
+    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return false
+    clipboard.setPrimaryClip(ClipData.newPlainText("Nightbook todos", text))
+    return true
+}
+
+private fun dynamicQuip(
+    context: Context,
+    expense: Double,
+    screenMinutes: Int?,
+    hour: Int,
+): String = when {
+    hour in 0..4 -> context.getString(R.string.home_quip_late)
+    expense >= 100.0 -> context.getString(R.string.home_quip_spend, money(expense))
+    screenMinutes != null && screenMinutes >= 300 ->
+        context.getString(R.string.home_quip_screen, screenMinutes)
+
+    expense <= 0.0 && (screenMinutes == null || screenMinutes < 120) ->
+        context.getString(R.string.home_quip_quiet)
+
+    else -> context.getString(R.string.home_quip_default)
+}
+
+private fun money(value: Double): String {
+    val safe = if (value.isFinite() && value >= 0.0) value else 0.0
+    return String.format(Locale.US, "%.2f", safe)
+}
+
+private fun editableAmount(value: Double): String =
+    if (value % 1.0 == 0.0) value.toLong().toString()
+    else String.format(Locale.US, "%.2f", value).trimEnd('0').trimEnd('.')
+
+private fun formatDateTime(timestamp: Long): String =
+    Instant.ofEpochMilli(timestamp)
+        .atZone(ZoneId.systemDefault())
+        .format(DateTimeFormatter.ofPattern("M月d日 HH:mm", Locale.SIMPLIFIED_CHINESE))
+
+private val AMOUNT_INPUT = Regex("\\d{0,9}(\\.\\d{0,2})?")
