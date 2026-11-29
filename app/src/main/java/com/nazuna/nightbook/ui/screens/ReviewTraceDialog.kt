@@ -30,6 +30,7 @@ import com.nazuna.nightbook.data.NotificationParser
 import com.nazuna.nightbook.data.TodoEntity
 import com.nazuna.nightbook.data.TransactionEntity
 import com.nazuna.nightbook.ui.NightInk
+import com.nazuna.nightbook.ui.ThoughtDisclosure
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.time.Instant
@@ -37,7 +38,11 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 internal data class TimelineItem(val id: String, val time: Long, val label: String, val open: () -> Unit)
-internal data class ReviewTrace(val label: String, val summary: String, val references: String?, val start: Long?, val end: Long?)
+internal data class ReviewTrace(
+    val label: String, val summary: String, val references: String?, val start: Long?, val end: Long?,
+    val reasoning: String = "", val metrics: String? = null,
+    val taskGroups: List<Pair<String, List<String>>> = emptyList(),
+)
 
 @Composable
 internal fun BillFilter(label: String, options: List<String>, selected: String, onSelect: (String) -> Unit) {
@@ -104,11 +109,17 @@ internal fun ReviewTraceDialog(
                 if (row.start != null && row.end != null) {
                     Text("覆盖 ${date.format(Instant.ofEpochMilli(row.start))} 至 ${date.format(Instant.ofEpochMilli(row.end))}", color = NightInk.muted)
                 }
+                row.metrics?.let { Text(it, color = NightInk.muted, style = MaterialTheme.typography.bodySmall) }
                 ClickableText(linkedSummary, style = MaterialTheme.typography.bodyMedium.copy(color = NightInk.text)) { offset ->
                     linkedSummary.getStringAnnotations(offset, offset).firstOrNull()?.let { link ->
                         link.item.toLongOrNull()?.let { openSource(link.tag, it) }
                     }
                 }
+                row.taskGroups.filter { it.second.isNotEmpty() }.forEach { (label, tasks) ->
+                    Text(label, style = MaterialTheme.typography.titleSmall)
+                    tasks.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
+                }
+                ThoughtDisclosure(row.reasoning)
                 if (refs == null) Text("该记录没有保存来源清单。", color = NightInk.muted)
                 feedback?.let { Text(it, color = NightInk.warning) }
                 selection?.let { log ->

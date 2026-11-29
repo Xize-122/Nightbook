@@ -97,13 +97,6 @@
     <string name="records_review_manual">手动立即复盘一次</string>
     <string name="records_review_running">正在整理彻夜复盘…</string>
     <string name="records_review_empty">这天还没有复盘。</string>
-    <string name="records_review_metrics">手机状态</string>
-    <string name="records_metric_screen">亮屏</string>
-    <string name="records_metric_unlocks">解锁</string>
-    <string name="records_metric_unlock_value">%1$d 次</string>
-    <string name="records_metric_wake">起床时间</string>
-    <string name="records_metric_late">凌晨熬夜</string>
-    <string name="records_review_summary">七草荠的复盘</string>
     <string name="records_review_success">复盘完成，已经写进今夜。</string>
     <string name="records_review_failed_prefix">复盘失败：</string>
 
@@ -293,15 +286,10 @@
     <string name="records_metric_completion">待办完成率</string>
     <string name="records_monthly_live_hint">总支出为当月实时流水；其余取永久月统计，缺失时按本月复盘即时估算。</string>
     <string name="records_phase_entry">阶段复盘</string>
-    <string name="records_phase_history">阶段复盘记录</string>
-    <string name="records_phase_counts">立刻 %1$d · 跟进 %2$d · 信息 %3$d</string>
     <string name="records_table_review">📎 附工作表手动复盘</string>
     <string name="records_table_parsing">正在解析工作表…</string>
     <string name="records_table_attached">已解析工作表：%1$s，开始复盘。</string>
     <string name="records_table_failed">工作表解析失败。</string>
-    <string name="records_review_type_daily">每日</string>
-    <string name="records_review_type_biweekly">双周</string>
-    <string name="records_review_type_phased">阶段</string>
 
     <string name="table_parse_failed">工作表没解析成功。</string>
     <string name="table_parsing_title">解析工作表中</string>
@@ -381,8 +369,6 @@
 复盘记录 %2$d 条
 历史聊天 %3$d 条</string>
     <string name="settings_cleanup_confirm">确认清理</string>
-    <string name="records_phase_show">展开三栏明细</string>
-    <string name="records_phase_hide">收起三栏明细</string>
     <string name="phase_effective_window">本次只算：%1$s</string>
     <string name="settings_persona_kernel_title">七草荠人设内核</string>
     <string name="settings_persona_version">v0.3.9.1 · NIGHT COVENANT</string>

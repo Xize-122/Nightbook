@@ -10,11 +10,15 @@ import com.nazuna.nightbook.review.SummaryPlan
 import com.nazuna.nightbook.review.AiMessageFilter
 import com.nazuna.nightbook.review.NotificationAssessment
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.ByteArrayOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 @RunWith(AndroidJUnit4::class)
 class Storage040Test {
@@ -25,7 +29,7 @@ class Storage040Test {
     val helper = MigrationTestHelper(InstrumentationRegistry.getInstrumentation(), NightbookDatabase::class.java)
 
     @Test fun allPreviousSchemasMigrateAndPreserveRows() {
-        for (version in 1..4) {
+        for (version in 1..5) {
             val name = "migration-$version"
             context.deleteDatabase(name)
             helper.createDatabase(name, version).use { db ->
@@ -34,8 +38,9 @@ class Storage040Test {
                 db.execSQL("INSERT INTO todos(id,title,domain,status,date) VALUES (3,'旧任务','LIFE','DONE','$date')")
                 db.execSQL("INSERT INTO notif_logs(id,packageName,appName,content,timestamp) VALUES (1,'test.example','测试','已脱敏',99)")
             }
-            helper.runMigrationsAndValidate(name, 5, true, NightbookDatabase.MIGRATION_1_2,
-                NightbookDatabase.MIGRATION_2_3, NightbookDatabase.MIGRATION_3_4, NightbookDatabase.MIGRATION_4_5).use { db ->
+            helper.runMigrationsAndValidate(name, 6, true, NightbookDatabase.MIGRATION_1_2,
+                NightbookDatabase.MIGRATION_2_3, NightbookDatabase.MIGRATION_3_4,
+                NightbookDatabase.MIGRATION_4_5, NightbookDatabase.MIGRATION_5_6).use { db ->
                 db.query("SELECT amount,note,purpose,personalCents FROM transactions WHERE id=9").use {
                     assertTrue(it.moveToFirst())
                     assertEquals(120.0, it.getDouble(0), 0.0)
@@ -43,11 +48,12 @@ class Storage040Test {
                     assertEquals("PERSONAL", it.getString(2))
                     assertTrue(it.isNull(3))
                 }
-                db.query("SELECT status, completedAt, parentId FROM todos WHERE id=3").use {
+                db.query("SELECT status, completedAt, parentId, similarityNote FROM todos WHERE id=3").use {
                     assertTrue(it.moveToFirst())
                     assertEquals("DONE", it.getString(0))
                     assertTrue(it.isNull(1))
                     assertTrue(it.isNull(2))
+                    assertTrue(it.isNull(3))
                 }
                 db.query("SELECT content,excludedUntil FROM notif_logs WHERE id=1").use {
                     assertTrue(it.moveToFirst())
@@ -56,6 +62,67 @@ class Storage040Test {
                 }
             }
         }
+    }
+
+    @Test fun worksheetReviewsPersistSeparatelyAndDraftsKeepDateAndSimilarity() = runBlocking {
+        withDatabase { db ->
+            val dao = db.dao()
+            val original = task("发送项目周报给客户").copy(status = "DONE")
+            val originalId = dao.insertTodo(original)
+            val duplicate = original.copy(status = "PENDING", title = "发送项目周报给客户！")
+            val similar = duplicate.copy(title = "重新发送项目周报给客户", date = "")
+            dao.saveManualStage(stage().copy(tableName = "第一份.xlsx"), listOf(duplicate, similar))
+            dao.saveManualStage(stage().copy(tableName = "第二份.xlsx", endMillis = 300), emptyList())
+            assertEquals(listOf("第二份.xlsx", "第一份.xlsx"), dao.observePhaseHistory().first().map { it.tableName })
+            assertEquals("DONE", dao.todo(originalId)?.status)
+            val pending = dao.observePendingTodos().first().single()
+            assertEquals("", pending.date)
+            assertTrue(pending.similarityNote.orEmpty().contains(original.title))
+            assertEquals(1, dao.confirmReviewTodo(pending.id, date))
+            assertEquals(date, dao.todo(pending.id)?.date)
+            assertEquals("ACTIVE", dao.todo(pending.id)?.status)
+            val undated = dao.insertTodo(duplicate.copy(date = ""))
+            assertEquals(-1, dao.confirmReviewTodo(undated, date))
+            assertEquals("PENDING", dao.todo(undated)?.status)
+            assertEquals(1, dao.confirmReviewTodo(undated, "2026-11-30"))
+            assertTrue(dao.todo(undated)?.similarityNote.orEmpty().contains(original.title))
+        }
+    }
+
+    @Test fun largeWorkbookStillIncludesLaterSheetsWithBothStringFormats() {
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            fun entry(path: String, xml: String) {
+                zip.putNextEntry(ZipEntry(path))
+                zip.write(xml.toByteArray())
+                zip.closeEntry()
+            }
+            entry("xl/workbook.xml", """
+                <workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+                  <sheets><sheet name="排班" sheetId="1" r:id="rId1"/><sheet name="缺页" sheetId="3" r:id="rId3"/><sheet name="交接" sheetId="2" r:id="rId2"/></sheets>
+                </workbook>
+            """.trimIndent())
+            entry("xl/_rels/workbook.xml.rels", """
+                <Relationships>
+                  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="/xl/worksheets/sheet3.xml"/>
+                  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet5.xml"/>
+                </Relationships>
+            """.trimIndent())
+            entry("xl/sharedStrings.xml", "<sst><si><r><t>客户</t></r><r><t>交接</t></r></si></sst>")
+            val rows = (1..210).joinToString("") { row ->
+                "<row><c r=\"A$row\" t=\"inlineStr\"><is><t>排班${"甲".repeat(450)}</t></is></c></row>"
+            }
+            entry("xl/worksheets/sheet3.xml", "<worksheet><sheetData>$rows</sheetData></worksheet>")
+            entry("xl/worksheets/sheet5.xml", """
+                <worksheet><sheetData><row><c r="B1" t="s"><v>0</v></c></row></sheetData></worksheet>
+            """.trimIndent())
+        }
+        val parsed = TableFileParser.parseXlsx(output.toByteArray().inputStream(), "合成.xlsx")
+        assertEquals(listOf("排班", "缺页", "交接"), parsed.sheetNames)
+        assertTrue(parsed.markdown.contains("客户交接"))
+        assertTrue(parsed.truncated)
+        assertTrue(parsed.warnings.any { it.contains("缺页") })
+        assertTrue(parsed.markdown.length < 20_000)
     }
 
     @Test fun billAndActionRollbackAndDeduplicateAfterRetry() = runBlocking {
@@ -193,6 +260,14 @@ class Storage040Test {
                 assertEquals(130.0, copy.monthlyStats("2026-11")!!.totalExpense, 0.0)
                 assertNotNull(copy.summaryWindow("FIXED/1")?.reviewId)
                 assertFalse(prefs.summaryPlan.daily)
+                val previousBackup = JSONObject(exported)
+                val tables = previousBackup.getJSONObject("tables")
+                for ((table, field) in listOf("todos" to "similarityNote", "phased_reviews" to "tableName")) {
+                    val rows = tables.getJSONArray(table)
+                    for (index in 0 until rows.length()) rows.getJSONObject(index).remove(field)
+                }
+                PortableBackup.restore(restored, prefs, previousBackup.toString())
+                assertEquals(3, copy.allTransactions().size)
                 val invalid = JSONObject(exported)
                 invalid.getJSONObject("tables").getJSONArray("todos").getJSONObject(0).put("transactionId", 888)
                 assertTrue(runCatching { PortableBackup.restore(restored, prefs, invalid.toString()) }.isFailure)

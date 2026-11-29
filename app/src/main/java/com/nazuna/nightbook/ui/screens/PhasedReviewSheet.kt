@@ -35,6 +35,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +59,9 @@ import com.nazuna.nightbook.data.NightbookDatabase
 import com.nazuna.nightbook.data.PhasedReviewEntity
 import com.nazuna.nightbook.data.TableFileParser
 import com.nazuna.nightbook.data.TodoEntity
+import com.nazuna.nightbook.data.ReviewTodoMatcher
+import androidx.compose.material3.AlertDialog
+import kotlinx.coroutines.CancellationException
 import com.nazuna.nightbook.review.LlmReviewClient
 import com.nazuna.nightbook.review.PhasedReviewResult
 import com.nazuna.nightbook.ui.ModelSelectorBar
@@ -112,7 +116,8 @@ internal fun PhasedReviewSheet(
     var attachedTableName by rememberSaveable { mutableStateOf(initialTableName) }
     var loading by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<PhasedReviewResult?>(null) }
-    var addedTasks by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var addedTasks by remember { mutableStateOf<Set<TodoEntity>>(emptySet()) }
+    var taskToConfirm by remember { mutableStateOf<TodoEntity?>(null) }
     var effectiveWindow by remember { mutableStateOf<String?>(null) }
 
     BackHandler(onBack = onClose)
@@ -127,9 +132,11 @@ internal fun PhasedReviewSheet(
                 }.onSuccess {
                     attachedTableMd = it.markdown
                     attachedTableName = it.sourceName
-                    onNotify(context.getString(R.string.chat_table_attached, it.sourceName))
-                }.onFailure {
-                    onNotify(context.getString(R.string.chat_table_failed))
+                    val message = context.getString(R.string.chat_table_attached, it.sourceName)
+                    onNotify(it.importNotice(message))
+                }.onFailure { error ->
+                    if (error is CancellationException) throw error
+                    onNotify(context.getString(R.string.chat_table_failed) + " " + error.message.orEmpty())
                 }
             }
         }
@@ -166,6 +173,8 @@ internal fun PhasedReviewSheet(
     fun runReview() {
         if (loading) return
         val range = resolveRange() ?: return
+        val tableName = attachedTableName
+        val tableMd = attachedTableMd
         loading = true
         result = null
         addedTasks = emptySet()
@@ -176,10 +185,9 @@ internal fun PhasedReviewSheet(
                     context = appContext,
                     startTime = range.first,
                     endTime = range.second,
-                    attachedTableMd = attachedTableMd,
+                    attachedTableMd = tableMd,
                 )
             }
-            loading = false
             outcome.onSuccess { review ->
                 result = review
                 val saved = runCatching {
@@ -196,44 +204,76 @@ internal fun PhasedReviewSheet(
                                 sources = review.sources,
                                 modelId = prefs.activeModelId,
                                 createdAt = System.currentTimeMillis(),
+                                tableName = tableName,
                             ),
                         )
                     }
                 }.isSuccess
                 if (!saved) onNotify(context.getString(R.string.phase_save_failed))
             }.onFailure { error ->
+                if (error is CancellationException) throw error
                 onNotify(
                     error.message?.takeIf { it.isNotBlank() }
                         ?: context.getString(R.string.ai_request_failed),
                 )
             }
+            loading = false
         }
     }
 
-    fun addTodo(text: String, urgent: Boolean) {
-        if (text in addedTasks) return
-        scope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                runCatching {
-                    dao.insertTodo(
-                        TodoEntity(
-                            title = text.take(120),
-                            domain = guessDomain(text),
-                            status = "ACTIVE",
-                            date = LocalDate.now().toString(),
-                            priority = if (urgent) "HIGH" else "MEDIUM",
-                            firstStepHint = "",
-                        ),
-                    )
-                }.isSuccess
-            }
-            if (ok) {
-                addedTasks = addedTasks + text
-                onNotify(context.getString(R.string.phase_todo_added))
-            } else {
+    taskToConfirm?.let { draft ->
+        var date by rememberSaveable(draft.title) { mutableStateOf(draft.date) }
+        var match by remember(draft, date) { mutableStateOf<ReviewTodoMatcher.Match?>(null) }
+        var checked by remember(draft, date) { mutableStateOf(false) }
+        var saving by remember(draft) { mutableStateOf(false) }
+        LaunchedEffect(draft, date) {
+            try {
+                match = dao.findReviewTodoMatch(draft.copy(date = date))
+                checked = true
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
                 onNotify(context.getString(R.string.common_operation_failed))
             }
         }
+        AlertDialog(
+            onDismissRequest = { if (!saving) taskToConfirm = null },
+            title = { Text(draft.title) },
+            text = {
+                Column {
+                    TodoDateChoices(LocalDate.now(zone), date) { if (!saving) date = it }
+                    match?.let {
+                        Text(
+                            if (it.duplicate) "已有相同待办「${it.existing.title}」" else ReviewTodoMatcher.note(it.existing),
+                            color = NightInk.muted, style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = checked && !saving && date.isNotBlank() && match?.duplicate != true,
+                    onClick = {
+                        saving = true
+                        scope.launch {
+                            try {
+                                val inserted = dao.addConfirmedReviewTodo(draft.copy(date = date))
+                                if (inserted) {
+                                    addedTasks = addedTasks + draft
+                                    onNotify(context.getString(R.string.phase_todo_added))
+                                } else onNotify("已有相同待办")
+                                taskToConfirm = null
+                            } catch (error: Exception) {
+                                if (error is CancellationException) throw error
+                                onNotify(context.getString(R.string.common_operation_failed))
+                            } finally {
+                                saving = false
+                            }
+                        }
+                    },
+                ) { Text("确认添加") }
+            },
+            dismissButton = { TextButton(onClick = { taskToConfirm = null }, enabled = !saving) { Text("取消") } },
+        )
     }
 
     Box(
@@ -421,25 +461,26 @@ internal fun PhasedReviewSheet(
                     PhaseColumn(
                         title = stringResource(R.string.phase_immediate),
                         color = NightInk.rose,
-                        items = current.immediateTasks,
+                        items = current.immediateDrafts,
+                        titleFor = { it.title },
                         added = addedTasks,
-                        onAdd = { addTodo(it, true) },
+                        onAdd = { taskToConfirm = it },
                     )
                     Spacer(Modifier.height(12.dp))
                     PhaseColumn(
                         title = stringResource(R.string.phase_later),
                         color = NightInk.life,
-                        items = current.laterTasks,
+                        items = current.laterDrafts,
+                        titleFor = { it.title },
                         added = addedTasks,
-                        onAdd = { addTodo(it, false) },
+                        onAdd = { taskToConfirm = it },
                     )
                     Spacer(Modifier.height(12.dp))
                     PhaseColumn(
                         title = stringResource(R.string.phase_info),
                         color = NightInk.muted,
                         items = current.infoOnly,
-                        added = addedTasks,
-                        onAdd = null,
+                        titleFor = { it },
                     )
                     Spacer(Modifier.height(14.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -461,12 +502,13 @@ internal fun PhasedReviewSheet(
 }
 
 @Composable
-private fun PhaseColumn(
+private fun <T> PhaseColumn(
     title: String,
     color: Color,
-    items: List<String>,
-    added: Set<String>,
-    onAdd: ((String) -> Unit)?,
+    items: List<T>,
+    titleFor: (T) -> String,
+    added: Set<T> = emptySet(),
+    onAdd: ((T) -> Unit)? = null,
 ) {
     NightbookCard {
         Row(
@@ -497,7 +539,7 @@ private fun PhaseColumn(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = stringResource(R.string.ai_phase_bullet, item),
+                        text = stringResource(R.string.ai_phase_bullet, titleFor(item)),
                         color = NightInk.text,
                         style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
                         modifier = Modifier.weight(1f),
@@ -534,11 +576,4 @@ private fun formatPhaseWindow(startMillis: Long, endMillis: Long, zone: ZoneId):
     } else {
         "${start.format(formatter)} – ${end.format(formatter)}"
     }
-}
-
-private fun guessDomain(text: String): String {
-    val workHints = listOf(
-        "客户", "会议", "项目", "邮件", "文档", "报销", "合同", "代码", "上线", "同事", "老板", "汇报",
-    )
-    return if (workHints.any { text.contains(it) }) "WORK" else "LIFE"
 }

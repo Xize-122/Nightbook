@@ -85,7 +85,9 @@ object PortableBackup {
         val rows = (0 until data.length()).map { rowIndex ->
             val row = data.getJSONObject(rowIndex)
             types.map { (name, type) ->
-                val value = row.get(name)
+                val value = if (table == "todos" && name == "similarityNote" ||
+                    table == "phased_reviews" && name == "tableName"
+                ) row.opt(name) ?: JSONObject.NULL else row.get(name)
                 when {
                     value === JSONObject.NULL && !type.second -> null
                     type.first == "INTEGER" && value is Number && value.toLong().toDouble() == value.toDouble() -> value.toLong()

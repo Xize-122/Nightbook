@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -21,11 +22,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -62,13 +65,11 @@ import com.nazuna.nightbook.ui.rememberLocalClock
 import com.nazuna.nightbook.data.PhasedReviewEntity
 import com.nazuna.nightbook.data.TableFileParser
 import com.nazuna.nightbook.data.TransactionEntity
-import com.nazuna.nightbook.review.ReviewRunResult
-import com.nazuna.nightbook.review.ReviewScheduler
 import com.nazuna.nightbook.ui.NightInk
 import com.nazuna.nightbook.ui.NightbookCard
-import com.nazuna.nightbook.ui.ThoughtDisclosure
 import com.nazuna.nightbook.ui.decodeTaskList
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -85,6 +86,8 @@ private const val RECORD_TAB_TIMELINE = 2
 @Composable
 internal fun RecordsScreen(
     onNotify: (String) -> Unit,
+    manualReviewRunning: Boolean,
+    onManualReview: (TableFileParser.ParsedTable?) -> Unit,
     reviewTabRequestToken: Int = 0,
     onReviewTabRequestHandled: () -> Unit = {},
     onOpenPhaseReview: () -> Unit = {},
@@ -125,9 +128,12 @@ internal fun RecordsScreen(
     val screenshots by remember(dao) { dao.observeScreenshots() }.collectAsState(initial = emptyList())
     var monthlyAggregate by remember(month, zone) { mutableStateOf<MonthlyStatsEntity?>(null) }
     var reviewTableBusy by remember { mutableStateOf(false) }
+    var tableImportNote by rememberSaveable { mutableStateOf<String?>(null) }
+    var tableImportNoteOpen by rememberSaveable { mutableStateOf(false) }
     val phasedReviews by remember(dao) {
-        dao.observePhasedReviews(20)
+        dao.observePhaseHistory()
     }.collectAsState(initial = emptyList())
+    val dailyReviews by remember(dao) { dao.observeReviewHistory() }.collectAsState(initial = emptyList())
 
     LaunchedEffect(dao, month) {
         monthlyAggregate = withContext(Dispatchers.IO) {
@@ -168,41 +174,13 @@ internal fun RecordsScreen(
     val review by remember(dao, selectedEpochDay) {
         dao.observeDailyReview(selectedReviewDate.toString())
     }.collectAsState(initial = null)
-    var manualReviewRunning by remember { mutableStateOf(false) }
-
-    val reviewSuccess = stringResource(R.string.records_review_success)
-    val reviewBusy = stringResource(R.string.review_retry_busy)
-    val reviewFailurePrefix = stringResource(R.string.records_review_failed_prefix)
-
-    fun runManualReview(tableMd: String? = null) {
-        if (manualReviewRunning) return
-        manualReviewRunning = true
-        scope.launch {
-            val result = try {
-                ReviewScheduler.runManual(context.applicationContext, tableMd)
-            } catch (error: Exception) {
-                ReviewRunResult.Failure(
-                    error.message ?: context.getString(R.string.common_operation_failed),
-                )
-            }
-            manualReviewRunning = false
-            when (result) {
-                ReviewRunResult.Success -> {
-                    selectedEpochDay = LocalDate.now().toEpochDay()
-                    onNotify(reviewSuccess)
-                }
-
-                ReviewRunResult.Busy -> onNotify(reviewBusy)
-                is ReviewRunResult.Failure -> onNotify("$reviewFailurePrefix${result.reason}")
-            }
-        }
-    }
 
     val reviewTablePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null && !reviewTableBusy && !manualReviewRunning) {
             reviewTableBusy = true
+            tableImportNote = null
             scope.launch {
                 val parsed = runCatching {
                     withContext(Dispatchers.IO) {
@@ -210,11 +188,16 @@ internal fun RecordsScreen(
                     }
                 }
                 reviewTableBusy = false
-                parsed.onSuccess {
-                    onNotify(context.getString(R.string.records_table_attached, it.sourceName))
-                    runManualReview(it.markdown)
-                }.onFailure {
-                    onNotify(context.getString(R.string.records_table_failed))
+                parsed.onSuccess { table ->
+                    val message = context.getString(R.string.records_table_attached, table.sourceName)
+                    onNotify(if (table.truncated) "$message 有部分内容未完整纳入。" else message)
+                    if (table.truncated) tableImportNote = table.importNotice(message)
+                    onManualReview(table)
+                }.onFailure { error ->
+                    if (error is CancellationException) throw error
+                    val message = context.getString(R.string.records_table_failed)
+                    tableImportNote = listOfNotNull(message, error.message).joinToString(" ")
+                    onNotify(message)
                 }
             }
         }
@@ -398,14 +381,6 @@ internal fun RecordsScreen(
                     TextButton(onClick = event.open) { Text("$stamp  ${event.label}") }
                 }
             } else {
-                item(key = "records-review-date") {
-                    ReviewDateSelector(
-                        date = selectedReviewDate,
-                        canGoNext = selectedReviewDate < today,
-                        onPrevious = { selectedEpochDay -= 1L },
-                        onNext = { if (selectedReviewDate < today) selectedEpochDay += 1L },
-                    )
-                }
                 item(key = "records-review-actions") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -451,8 +426,8 @@ internal fun RecordsScreen(
                 }
                 item(key = "records-review-run") {
                     TextButton(
-                        onClick = { runManualReview() },
-                        enabled = !manualReviewRunning,
+                        onClick = { onManualReview(null) },
+                        enabled = !manualReviewRunning && !reviewTableBusy,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
@@ -465,33 +440,53 @@ internal fun RecordsScreen(
                         )
                     }
                 }
+                if (tableImportNote != null) {
+                    item(key = "records-table-import-note") {
+                        TextButton(onClick = { tableImportNoteOpen = true }) { Text("查看工作表导入提示") }
+                    }
+                }
 
-                if (review == null) {
+                val history = buildList {
+                    dailyReviews.forEach { row ->
+                        val label = if (row.reviewType == "BIWEEKLY") "双周复盘" else "日复盘"
+                        add(ReviewHistoryEntry("daily-${row.date}", row.coverageEnd ?: row.createdAt,
+                            row.date, label, row.toTrace(label)))
+                    }
+                    phasedReviews.forEach { row ->
+                        val start = Instant.ofEpochMilli(row.startMillis).atZone(zone)
+                        val end = Instant.ofEpochMilli(row.endMillis).atZone(zone)
+                        val day = DateTimeFormatter.ofPattern("M月d日")
+                        val hour = DateTimeFormatter.ofPattern("HH:mm")
+                        val midnight = end.toLocalTime() == java.time.LocalTime.MIDNIGHT &&
+                            end.toLocalDate() == start.toLocalDate().plusDays(1)
+                        val periodEnd = when {
+                            midnight -> "24:00"
+                            start.toLocalDate() == end.toLocalDate() -> end.format(hour)
+                            else -> end.format(day) + " " + end.format(hour)
+                        }
+                        val window = "${start.format(hour)}–$periodEnd"
+                        val created = Instant.ofEpochMilli(row.createdAt).atZone(zone)
+                        val title = if (row.tableName == null) window else created.format(hour)
+                        val label = row.tableName ?: "阶段复盘"
+                        val cardDate = if (row.tableName == null) start else created
+                        val sortTime = if (row.tableName == null) row.endMillis else row.createdAt
+                        add(ReviewHistoryEntry("phase-${row.id}", sortTime, title,
+                            "${cardDate.format(day)} · $label", row.toTrace(label)))
+                    }
+                }.sortedByDescending { it.time }
+
+                if (history.isEmpty()) {
                     item(key = "records-review-empty") {
                         EmptyRecordsCard(stringResource(R.string.records_review_empty))
                     }
                 } else {
-                    item(key = "records-review-metrics") {
-                        ReviewMetricsCard(review = review!!)
-                    }
-                    item(key = "records-review-summary") {
-                        ReviewSummaryCard(review = review!!)
-                        val row = review!!
-                        TextButton(onClick = { trace = ReviewTrace("日复盘", row.summary, row.sources, row.coverageStart, row.coverageEnd) }) { Text("查看覆盖与来源") }
-                    }
-                }
-
-                if (phasedReviews.isNotEmpty()) {
-                    item(key = "records-phase-heading") {
-                        Text(
-                            text = stringResource(R.string.records_phase_history),
-                            color = NightInk.text,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
-                        )
-                    }
-                    items(phasedReviews, key = { "phase-${it.id}" }) { phase ->
-                        PhaseHistoryCard(phase)
-                        TextButton(onClick = { trace = ReviewTrace("阶段总结", phase.summary, phase.sources, phase.startMillis, phase.endMillis) }) { Text("查看覆盖与来源") }
+                    items(history.chunked(2), key = { it.first().id }) { entries ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            entries.forEach { entry ->
+                                ReviewHistoryCard(entry, Modifier.weight(1f)) { trace = entry.trace }
+                            }
+                            if (entries.size == 1) Spacer(Modifier.weight(1f))
+                        }
                     }
                 }
             }
@@ -499,6 +494,19 @@ internal fun RecordsScreen(
 
     }
 
+    if (tableImportNoteOpen) {
+        AlertDialog(
+            onDismissRequest = { tableImportNoteOpen = false },
+            title = { Text("工作表导入提示") },
+            text = {
+                Text(
+                    tableImportNote.orEmpty(),
+                    modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                )
+            },
+            confirmButton = { TextButton(onClick = { tableImportNoteOpen = false }) { Text("关闭") } },
+        )
+    }
     trace?.let { row -> ReviewTraceDialog(dao, row, { trace = null }, { trace = null; editingBill = it }, { trace = null; editingTodo = it }) }
     editingTodo?.let { task -> TodoEditorDialog(task, task.date, task.domain, { editingTodo = null }, onNotify) }
     editingBill?.let { bill ->
@@ -510,6 +518,51 @@ internal fun RecordsScreen(
         )
     }
 }
+
+private data class ReviewHistoryEntry(
+    val id: String, val time: Long, val title: String, val subtitle: String, val trace: ReviewTrace,
+)
+
+@Composable
+private fun ReviewHistoryCard(entry: ReviewHistoryEntry, modifier: Modifier, onClick: () -> Unit) {
+    Surface(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(14.dp), color = NightInk.card) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(entry.title, color = NightInk.text, style = MaterialTheme.typography.labelLarge,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(entry.subtitle, color = NightInk.muted, style = MaterialTheme.typography.labelSmall,
+                maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun ReviewMetric(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(NightInk.midnight.copy(alpha = 0.42f))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Text(label, color = NightInk.muted, style = MaterialTheme.typography.labelSmall)
+        Spacer(Modifier.height(3.dp))
+        Text(value, color = NightInk.text, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium))
+    }
+}
+
+private fun DailyReviewEntity.toTrace(label: String): ReviewTrace = ReviewTrace(
+    "$label · $date", summary, sources, coverageStart, coverageEnd, reasoningContent,
+    metrics = "支出 ¥${money(totalExpense)} · 亮屏 $screenMinutes 分钟 · 解锁 $unlockCount 次\n" +
+        "首次亮屏 ${firstWakeTime.ifBlank { "—" }} · 凌晨亮屏 $lateNightMinutes 分钟",
+)
+
+private fun PhasedReviewEntity.toTrace(label: String): ReviewTrace = ReviewTrace(
+    label, summary, sources, startMillis, endMillis, reasoningContent,
+    taskGroups = listOf(
+        (if (tableName == null) "立刻处理" else "当日待办") to decodeTaskList(immediateTasks),
+        (if (tableName == null) "稍后跟进" else "其他待办") to decodeTaskList(laterTasks),
+        "仅供参考" to decodeTaskList(infoOnly),
+    ),
+)
 
 @Composable
 private fun SegmentedTabs(selected: Int, onSelect: (Int) -> Unit) {
@@ -765,223 +818,6 @@ private fun ReviewDateSelector(
                 style = MaterialTheme.typography.headlineSmall,
             )
         }
-    }
-}
-
-@Composable
-private fun ReviewMetricsCard(review: DailyReviewEntity) {
-    val zone = ZoneId.systemDefault()
-    val wakeTime = review.firstWakeTime.ifBlank { "--:--" }
-    NightbookCard {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = stringResource(R.string.records_review_metrics),
-                color = NightInk.text,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
-            )
-            Spacer(Modifier.width(7.dp))
-            ReviewTypeBadge(review.reviewType)
-            Spacer(Modifier.weight(1f))
-            Text(
-                text = Instant.ofEpochMilli(review.createdAt)
-                    .atZone(zone)
-                    .format(DateTimeFormatter.ofPattern("HH:mm", Locale.SIMPLIFIED_CHINESE)),
-                color = NightInk.muted,
-                style = MaterialTheme.typography.labelSmall,
-            )
-        }
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            ReviewMetric(
-                label = stringResource(R.string.records_metric_screen),
-                value = stringResource(R.string.home_minutes_format, review.screenMinutes),
-                modifier = Modifier.weight(1f),
-            )
-            ReviewMetric(
-                label = stringResource(R.string.records_metric_unlocks),
-                value = stringResource(R.string.records_metric_unlock_value, review.unlockCount),
-                modifier = Modifier.weight(1f),
-            )
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            ReviewMetric(
-                label = stringResource(R.string.records_metric_wake),
-                value = wakeTime,
-                modifier = Modifier.weight(1f),
-            )
-            ReviewMetric(
-                label = stringResource(R.string.records_metric_late),
-                value = stringResource(R.string.home_minutes_format, review.lateNightMinutes),
-                modifier = Modifier.weight(1f),
-            )
-        }
-    }
-}
-
-@Composable
-private fun ReviewMetric(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(NightInk.midnight.copy(alpha = 0.42f))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-    ) {
-        Text(
-            text = label,
-            color = NightInk.muted,
-            style = MaterialTheme.typography.labelSmall,
-        )
-        Spacer(Modifier.height(3.dp))
-        Text(
-            text = value,
-            color = NightInk.text,
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-        )
-    }
-}
-
-@Composable
-private fun ReviewSummaryCard(review: DailyReviewEntity) {
-    NightbookCard {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = stringResource(R.string.records_review_summary),
-                color = NightInk.rose,
-                style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.sp),
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = "¥" + money(review.totalExpense),
-                color = NightInk.muted,
-                style = MaterialTheme.typography.labelMedium,
-            )
-        }
-        Spacer(Modifier.height(10.dp))
-        Text(
-            text = review.summary,
-            color = NightInk.text,
-            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 23.sp),
-        )
-        ThoughtDisclosure(text = review.reasoningContent, modifier = Modifier.padding(top = 4.dp))
-    }
-}
-
-@Composable
-private fun ReviewTypeBadge(type: String) {
-    val label = when (type) {
-        "BIWEEKLY" -> stringResource(R.string.records_review_type_biweekly)
-        "PHASED" -> stringResource(R.string.records_review_type_phased)
-        else -> stringResource(R.string.records_review_type_daily)
-    }
-    val color = when (type) {
-        "BIWEEKLY" -> NightInk.life
-        "PHASED" -> NightInk.work
-        else -> NightInk.rose
-    }
-    Text(
-        text = label,
-        color = color,
-        style = MaterialTheme.typography.labelSmall,
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(color.copy(alpha = 0.12f))
-            .padding(horizontal = 7.dp, vertical = 2.dp),
-    )
-}
-
-@Composable
-private fun PhaseHistoryCard(phase: PhasedReviewEntity) {
-    val immediate = decodeTaskList(phase.immediateTasks)
-    val later = decodeTaskList(phase.laterTasks)
-    val info = decodeTaskList(phase.infoOnly)
-    val zone = ZoneId.systemDefault()
-    var expanded by remember(phase.id) { mutableStateOf(false) }
-    NightbookCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = stringResource(R.string.records_review_type_phased),
-                color = NightInk.work,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(NightInk.work.copy(alpha = 0.12f))
-                    .padding(horizontal = 7.dp, vertical = 2.dp),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = Instant.ofEpochMilli(phase.createdAt).atZone(zone)
-                    .format(DateTimeFormatter.ofPattern("M月d日 HH:mm", Locale.SIMPLIFIED_CHINESE)),
-                color = NightInk.muted,
-                style = MaterialTheme.typography.labelSmall,
-            )
-            Spacer(Modifier.weight(1f))
-            Text(
-                text = stringResource(
-                    R.string.records_phase_counts,
-                    immediate.size,
-                    later.size,
-                    info.size,
-                ),
-                color = NightInk.muted,
-                style = MaterialTheme.typography.labelSmall,
-            )
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = phase.summary,
-            color = NightInk.text,
-            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
-        )
-        ThoughtDisclosure(text = phase.reasoningContent, modifier = Modifier.padding(top = 4.dp))
-        TextButton(
-            onClick = { expanded = !expanded },
-            contentPadding = PaddingValues(0.dp),
-        ) {
-            Text(
-                text = if (expanded) {
-                    stringResource(R.string.records_phase_hide)
-                } else {
-                    stringResource(R.string.records_phase_show)
-                },
-                color = NightInk.work,
-                style = MaterialTheme.typography.labelSmall,
-            )
-        }
-        if (expanded) {
-            PhaseTaskPreview(stringResource(R.string.phase_immediate), NightInk.rose, immediate)
-            PhaseTaskPreview(stringResource(R.string.phase_later), NightInk.life, later)
-            PhaseTaskPreview(stringResource(R.string.phase_info), NightInk.muted, info)
-        }
-    }
-}
-
-@Composable
-private fun PhaseTaskPreview(
-    title: String,
-    color: Color,
-    items: List<String>,
-) {
-    if (items.isEmpty()) return
-    Spacer(Modifier.height(6.dp))
-    Text(
-        text = title,
-        color = color,
-        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-    )
-    items.forEach { item ->
-        Text(
-            text = stringResource(R.string.ai_phase_bullet, item),
-            color = NightInk.text,
-            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
-            modifier = Modifier.padding(top = 2.dp),
-        )
     }
 }
 

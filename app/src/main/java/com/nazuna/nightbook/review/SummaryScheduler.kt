@@ -127,7 +127,7 @@ object SummaryScheduler {
                                     laterTasks = JSONArray(result.laterTasks).toString(),
                                     infoOnly = JSONArray(result.infoOnly).toString(),
                                     modelId = prefs.activeModelId, createdAt = now, sources = result.sources,
-                                ))
+                                ), result.immediateDrafts + result.laterDrafts)
                                 hasSaved = true
                             }
                         }
