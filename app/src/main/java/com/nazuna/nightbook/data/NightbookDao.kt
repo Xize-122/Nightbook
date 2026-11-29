@@ -87,6 +87,9 @@ abstract class NightbookDao {
     @Insert
     abstract suspend fun insertTransaction(row: TransactionEntity): Long
 
+    @Query("SELECT * FROM transactions WHERE sourceKey = :key")
+    abstract fun observeReceipt(key: String): Flow<TransactionEntity?>
+
     @Query("SELECT * FROM transactions WHERE sourceKey = :sourceKey")
     abstract suspend fun transactionBySource(sourceKey: String): TransactionEntity?
 
@@ -121,7 +124,14 @@ abstract class NightbookDao {
         screenshotUri?.let { uri ->
             screenshot(uri)?.state?.removePrefix("SAVED:")?.toLongOrNull()?.let { return it }
         }
-        row.sourceKey?.let { transactionBySource(it)?.let { found -> return found.id } }
+        if (mergeId == null) {
+            row.sourceKey?.let { key ->
+                transactionBySource(key)?.let { found ->
+                    if (screenshotUri != null) setScreenshotState(screenshotUri, "SAVED:${found.id}")
+                    return found.id
+                }
+            }
+        }
         row.settlesId?.let { id ->
             val original = requireNotNull(transaction(id))
             require(original.type == "EXPENSE" && original.status == "CONFIRMED" && row.type == "INCOME")
@@ -130,7 +140,7 @@ abstract class NightbookDao {
         }
         val id = if (mergeId == null) insertTransaction(row) else {
             val found = requireNotNull(transaction(mergeId))
-            require(found.status != "IGNORED")
+            require(found.status != "IGNORED" || found.sourceKey == row.sourceKey)
             correctTransaction(row.copy(id = mergeId, sourceKey = found.sourceKey ?: row.sourceKey))
             mergeId
         }

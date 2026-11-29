@@ -70,6 +70,8 @@ data class RecognizedBill(
     val occurredAt: String? = null,
     val status: String = "PAID",
     val suggestedAction: String? = null,
+    val provider: String? = null,
+    val paymentReference: String? = null,
 ) : java.io.Serializable
 
 data class ComplexBillResult(
@@ -157,7 +159,7 @@ object LlmReviewClient {
             prefs = prefs,
             systemPrompt = NazunaPrompts.buildSystemPrompt(
                 mode = NazunaPrompts.Mode.STRICT_JSON,
-                outputContract = """{"bills":[{"amount":null,"type":"EXPENSE","merchant":"","category":"其他","note":"","nazuna_tip":"","occurred_at":"yyyy-MM-dd HH:mm","status":"UNKNOWN","action":null}]}。每条为独立交易。amount 只写实际到账或实付，不用原价、优惠、余额代替。不清楚填 null。status 取 PAID/PENDING/FAILED/UNKNOWN。日期、时间不明确填 null。仅有证据支持后续动作时填写 action。""",
+                outputContract = """{"bills":[{"amount":null,"type":"EXPENSE","merchant":"","category":"其他","note":"","nazuna_tip":"","occurred_at":"yyyy-MM-dd HH:mm","status":"UNKNOWN","action":null,"provider":null,"payment_reference":null}]}。每条为独立交易。amount 只写实际到账或实付，不用原价、优惠、余额代替。不清楚填 null。status 取 PAID/PENDING/FAILED/UNKNOWN。日期、时间不明确填 null。仅有证据支持后续动作时填写 action。provider 填明确可见的微信支付、支付宝或云闪付等渠道名称。payment_reference 仅填写明确显示的完整支付平台交易单号，不能用商户订单号或推测值。""",
                 customQuotes = prefs.userCustomQuotes,
             ),
             userText = "识别这张支付截图中的真实账单信息。只按契约输出 JSON。",
@@ -1037,7 +1039,7 @@ object LlmReviewClient {
         else transactions.take(MAX_TRANSACTION_LINES).forEach {
             appendLine(
                 "- [T${it.id}] ${formatTime(it.timestamp, zone)} ${if (it.type == "INCOME") "收入" else "支出"} " +
-                    "¥${money(it.amount)} ${it.merchant}（${it.category}/${it.channel}）",
+                    "¥${money(it.amount)} ${it.merchant}（${it.category}/${it.channel}/${statusText(it.status)}）",
             )
         }
         appendLine()
@@ -1167,6 +1169,11 @@ object LlmReviewClient {
             occurredAt = (obj.opt("occurred_at") as? String)?.takeIf { it.isNotBlank() },
             status = obj.optString("status").takeIf { it in setOf("PAID", "FAILED", "PENDING") } ?: "UNKNOWN",
             suggestedAction = (obj.opt("action") as? String)?.trim()?.takeIf { it.isNotBlank() },
+            provider = (obj.opt("provider") as? String)?.trim()?.takeIf {
+                it in setOf("微信支付", "支付宝", "云闪付", "工商银行", "农业银行", "建设银行",
+                    "中国银行", "招商银行", "交通银行", "邮储银行")
+            },
+            paymentReference = (obj.opt("payment_reference") as? String)?.trim(),
         )
     }
 

@@ -1,6 +1,7 @@
 package com.nazuna.nightbook
 
 import com.nazuna.nightbook.data.Ledger
+import com.nazuna.nightbook.data.paymentReferenceKey
 import com.nazuna.nightbook.data.NotifLogEntity
 import com.nazuna.nightbook.data.TransactionEntity
 import com.nazuna.nightbook.review.AiMessageFilter
@@ -163,6 +164,14 @@ class Version040Test {
                 assertEquals("Bearer fake-official", request.getHeader("Authorization"))
             }
         }
+    }
+
+    @Test fun receiptKeysRequireAFullReferenceAndIncludeTheProvider() {
+        assertNull(paymentReferenceKey("微信支付", "12345"))
+        val key = paymentReferenceKey("微信支付", " testRef1234567 ")
+        assertNotNull(key)
+        assertEquals(key, paymentReferenceKey("微信支付", "testRef1234567"))
+        assertNotEquals(key, paymentReferenceKey("支付宝", "testRef1234567"))
     }
 
     private fun notification(id: Long, content: String) = NotifLogEntity(id = id, packageName = "test.example",

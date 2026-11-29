@@ -56,6 +56,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.nazuna.nightbook.R
 import com.nazuna.nightbook.data.NightbookDatabase
 import com.nazuna.nightbook.data.Ledger
+import com.nazuna.nightbook.data.paymentReferenceKey
 import com.nazuna.nightbook.data.SmartBillParser
 import com.nazuna.nightbook.data.TodoEntity
 import com.nazuna.nightbook.data.TransactionEntity
@@ -118,6 +119,8 @@ internal fun QuickBillDialog(
     val draftKey = rememberSaveable { "draft:" + UUID.randomUUID().toString() }
     val receivables by remember(dao) { dao.observeReceivables() }.collectAsState(initial = emptyList())
     val pending by remember(dao) { dao.observePendingTransactions() }.collectAsState(initial = emptyList())
+    val paymentKey = initialBill?.provider?.let { paymentReferenceKey(it, initialBill.paymentReference) }
+    val receipt by remember(dao, paymentKey) { dao.observeReceipt(paymentKey.orEmpty()) }.collectAsState(initial = null)
     val zone = ZoneId.systemDefault()
     var aiBusy by remember { mutableStateOf(false) }
     var aiError by remember { mutableStateOf<String?>(null) }
@@ -131,9 +134,13 @@ internal fun QuickBillDialog(
     }
     val todoDate = actionDate.trim().takeIf { it.isNotEmpty() }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
     val pickedTime = timestamp ?: System.currentTimeMillis()
-    val matching = pending.filter { row ->
+    val fallbackMatches = pending.filter { row ->
         amount != null && row.type == type && Ledger.cents(row.amount) == Ledger.cents(amount) &&
             kotlin.math.abs(row.timestamp - pickedTime) <= 30 * 60 * 1000L
+    }
+    val matching = receipt?.let(::listOf) ?: fallbackMatches.sortedByDescending {
+        (if (it.merchant.equals(merchant.trim(), ignoreCase = true)) 2 else 0) +
+            (if (it.channel == initialBill?.provider) 1 else 0)
     }
     val total = amount?.let(Ledger::cents)
     val personal = total?.let { cents ->
@@ -146,6 +153,7 @@ internal fun QuickBillDialog(
     }
     val canSave = total != null && total > 0 && !saving && (dateTime.isBlank() || timestamp != null) &&
         (type != "EXPENSE" || purpose == "PERSONAL" || personal != null) &&
+        (receipt == null || mergeId != null) &&
         (!makeTodo || (!suggestedTodo.isNullOrBlank() && (actionDate.isBlank() || todoDate != null)))
     val failureText = stringResource(R.string.common_operation_failed)
     val aiFailed = stringResource(R.string.quick_ai_failed)
@@ -423,8 +431,11 @@ internal fun QuickBillDialog(
                         }
                     }
                     if (screenshotUri != null && matching.isNotEmpty()) {
-                        Text("相同金额与方向，交易时间相差不超过 30 分钟。请核对商户和渠道。", color = NightInk.muted)
-                        TextButton(onClick = { mergeId = null }) { Text(if (mergeId == null) "另存一笔 · 已选" else "另存一笔") }
+                        Text(if (receipt != null) "有相同支付渠道和交易单号的账单，请核对后选择。"
+                            else "相同金额与方向，交易时间相差不超过 30 分钟。请核对商户和渠道。", color = NightInk.muted)
+                        if (receipt == null) TextButton(onClick = { mergeId = null }) {
+                            Text(if (mergeId == null) "另存一笔 · 已选" else "另存一笔")
+                        }
                         matching.forEach { row ->
                             FilterChip(mergeId == row.id, { mergeId = row.id }, {
                                 Text("补充 ${row.merchant} · ${row.channel} · ¥${row.amount}")
@@ -462,10 +473,10 @@ internal fun QuickBillDialog(
                                         TransactionEntity(
                                             amount = Ledger.yuan(requireNotNull(total)), type = type,
                                             merchant = merchant.trim().ifBlank { "未知商户" }, category = category,
-                                            channel = sourceChannel, status = status, timestamp = pickedTime,
+                                            channel = initialBill?.provider ?: sourceChannel, status = status, timestamp = pickedTime,
                                             note = note.trim(), purpose = if (type == "EXPENSE") purpose else "PERSONAL",
                                             personalCents = personal, settlesId = settlesId.takeIf { type == "INCOME" },
-                                            sourceKey = screenshotUri?.let { "screenshot:$it" } ?: draftKey,
+                                            sourceKey = paymentKey ?: screenshotUri?.let { "screenshot:$it" } ?: draftKey,
                                         ),
                                         todo = suggestedTodo?.takeIf { makeTodo && it.isNotBlank() }?.let {
                                             TodoEntity(title = it.take(120), domain = "LIFE", status = "ACTIVE",

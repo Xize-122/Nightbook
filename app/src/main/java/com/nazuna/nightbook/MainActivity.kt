@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -499,6 +500,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun NightbookApp() {
         val context = LocalContext.current
+        val focusManager = LocalFocusManager.current
         val prefs = remember(context) { AppPrefs(context.applicationContext) }
         var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
         var imageRevision by rememberSaveable { mutableIntStateOf(0) }
@@ -507,11 +509,13 @@ class MainActivity : ComponentActivity() {
 
         LaunchedEffect(requestedTabOrdinal) {
             val target = requestedTabOrdinal ?: return@LaunchedEffect
+            focusManager.clearFocus(force = true)
             selectedTabIndex = target.coerceIn(tabs.indices)
             requestedTabOrdinal = null
         }
 
         BackHandler(enabled = selectedTab != MainTab.HOME) {
+            focusManager.clearFocus(force = true)
             selectedTabIndex = MainTab.HOME.ordinal
             refreshReviewState()
         }
@@ -584,6 +588,7 @@ class MainActivity : ComponentActivity() {
             BottomNav(
                 selected = selectedTab,
                 onSelect = { tab ->
+                    if (selectedTab != tab) focusManager.clearFocus(force = true)
                     selectedTabIndex = tab.ordinal
                     if (tab == MainTab.HOME) refreshReviewState()
                 },

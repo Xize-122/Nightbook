@@ -17,6 +17,7 @@ import com.nazuna.nightbook.data.NotifLogEntity
 import com.nazuna.nightbook.data.NightbookDao
 import com.nazuna.nightbook.data.NightbookDatabase
 import com.nazuna.nightbook.data.TransactionEntity
+import com.nazuna.nightbook.data.paymentReferenceKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -137,13 +138,9 @@ class NightNotificationListener : NotificationListenerService() {
                 .digest("${incoming.key}\u0000${incoming.postedAt}\u0000${incoming.title}\u0000${incoming.body}".toByteArray())
                 .joinToString("") { "%02x".format(it.toInt() and 0xff) }
             val redactedTitle = NotificationParser.redactSensitive(incoming.title, incoming.body).text
-            val paymentId = Regex("(?:交易单号|交易号|订单编号|订单号)[：: ]*([A-Za-z0-9_-]{8,})")
+            val paymentId = Regex("(?:交易单号|交易号)[：: ]*([A-Za-z0-9_-]{12,64})")
                 .find(incoming.body)?.groupValues?.get(1)
-            val paymentSource = if (payment != null && paymentId != null) {
-                val identity = "${payment.channel}:$paymentId"
-                "payment:" + MessageDigest.getInstance("SHA-256").digest(identity.toByteArray())
-                    .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-            } else source
+            val paymentSource = payment?.let { paymentReferenceKey(it.channel, paymentId) } ?: source
             val captured = dao.captureNotification(
                 NotifLogEntity(packageName = incoming.packageName, appName = appName, title = redactedTitle,
                     content = analysis.redactedContent, timestamp = incoming.postedAt, sourceKey = source),

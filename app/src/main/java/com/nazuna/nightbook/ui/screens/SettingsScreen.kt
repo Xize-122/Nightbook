@@ -72,6 +72,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -1540,6 +1541,7 @@ internal fun SettingsScreen(
         }
     }
 
+    val focusManager = LocalFocusManager.current
     var page by rememberSaveable { mutableStateOf(SettingsPage.CAPTURE) }
     if (excludedVisible) ExcludedNotificationsDialog(dao, onDismiss = { excludedVisible = false })
     val pageStates = rememberSaveableStateHolder()
@@ -1561,7 +1563,12 @@ internal fun SettingsScreen(
             SettingsPage.entries.forEach { tab ->
                 Tab(
                     selected = tab == page,
-                    onClick = { page = tab },
+                    onClick = {
+                        if (tab != page) {
+                            focusManager.clearFocus(force = true)
+                            page = tab
+                        }
+                    },
                     selectedContentColor = NightInk.rose,
                     unselectedContentColor = NightInk.muted,
                     text = { Text(stringResource(tab.label), maxLines = 1) },
