@@ -5,17 +5,20 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Xml
 import org.xmlpull.v1.XmlPullParser
-import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 import java.util.Locale
-import java.util.zip.ZipInputStream
+import java.util.zip.CRC32
+import java.util.zip.CheckedInputStream
+import java.util.zip.ZipFile
 
 /**
  * Reads files returned by Android's document picker.
@@ -58,7 +61,7 @@ object TableFileParser {
             val isZip = size == 4 && header.contentEquals(byteArrayOf(0x50, 0x4b, 0x03, 0x04))
             if (extension == "xlsx" || mime == XLSX_MIME || isZip) {
                 if (!isZip) throw IOException("文件不是可读取的 XLSX，可能已损坏或加密")
-                return parseXlsx(input, sourceName)
+                return parseXlsx(input, sourceName, context.cacheDir)
             }
             readAllLimited(input, MAX_RAW_FILE_BYTES)
         } ?: throw IOException("无法读取文件")
@@ -104,31 +107,8 @@ object TableFileParser {
 
     // ----- XLSX -----
 
-    internal fun parseXlsx(input: InputStream, sourceName: String): ParsedTable {
-        val entries = LinkedHashMap<String, ByteArray>()
-        var unpackedBytes = 0L
-        ZipInputStream(BufferedInputStream(input)).use { zip ->
-            var entry = zip.nextEntry
-            var entryCount = 0
-            while (entry != null) {
-                if (++entryCount > MAX_ZIP_ENTRIES) throw IOException("XLSX 文件条目过多")
-                val path = entry.name.replace('\\', '/').trimStart('/')
-                if (!entry.isDirectory && shouldKeepEntry(path)) {
-                    val bytes = try {
-                        readAllLimited(zip, MAX_XML_ENTRY_BYTES)
-                    } catch (error: IOException) {
-                        throw IOException("无法读取 XLSX 部件 ${path.substringAfterLast('/')}：${error.message}", error)
-                    }
-                    unpackedBytes += bytes.size
-                    if (unpackedBytes > MAX_XLSX_UNCOMPRESSED_BYTES) {
-                        throw IOException("表格解压后过大")
-                    }
-                    entries[path] = bytes
-                }
-                zip.closeEntry()
-                entry = zip.nextEntry
-            }
-        }
+    internal fun parseXlsx(input: InputStream, sourceName: String, cacheDirectory: File): ParsedTable {
+        val entries = readXlsxEntries(input, cacheDirectory)
         if (entries.isEmpty()) throw IOException("这不是有效的 xlsx 文件")
 
         val sharedStrings = entries["xl/sharedStrings.xml"]
@@ -191,6 +171,43 @@ object TableFileParser {
             truncated = warnings.isNotEmpty(),
             warnings = warnings,
         )
+    }
+
+    private fun readXlsxEntries(input: InputStream, cacheDirectory: File): Map<String, ByteArray> {
+        // Document providers may supply a stream that cannot seek. ZipFile reads sizes from the
+        // central directory, including archives with ZIP64 descriptors for small entries.
+        val archive = File.createTempFile("nightbook-xlsx-", ".zip", cacheDirectory)
+        val entries = LinkedHashMap<String, ByteArray>()
+        var unpackedBytes = 0L
+        try {
+            archive.outputStream().use { output ->
+                copyLimited(input, output, MAX_XLSX_ARCHIVE_BYTES, "XLSX 文件超过 128 MiB")
+            }
+            ZipFile(archive).use { zip ->
+                if (zip.size() > MAX_ZIP_ENTRIES) throw IOException("XLSX 文件条目过多")
+                for (entry in zip.entries()) {
+                    val path = entry.name.replace('\\', '/').trimStart('/')
+                    if (entry.isDirectory || !shouldKeepEntry(path)) continue
+                    val bytes = try {
+                        CheckedInputStream(zip.getInputStream(entry), CRC32()).use { checked ->
+                            readAllLimited(checked, MAX_XML_ENTRY_BYTES).also {
+                                if (it.size.toLong() != entry.size || checked.checksum.value != entry.crc) {
+                                    throw IOException("文件内容校验失败")
+                                }
+                            }
+                        }
+                    } catch (error: IOException) {
+                        throw IOException("无法读取 XLSX 部件 ${path.substringAfterLast('/')}：${error.message}", error)
+                    }
+                    unpackedBytes += bytes.size
+                    if (unpackedBytes > MAX_XLSX_UNCOMPRESSED_BYTES) throw IOException("表格解压后过大")
+                    entries[path] = bytes
+                }
+            }
+            return entries
+        } finally {
+            archive.delete()
+        }
     }
 
     private fun shouldKeepEntry(path: String): Boolean =
@@ -574,6 +591,11 @@ object TableFileParser {
 
     private fun readAllLimited(input: InputStream, limit: Int): ByteArray {
         val output = ByteArrayOutputStream()
+        copyLimited(input, output, limit, "文件超过大小上限")
+        return output.toByteArray()
+    }
+
+    private fun copyLimited(input: InputStream, output: OutputStream, limit: Int, limitMessage: String) {
         val buffer = ByteArray(16 * 1024)
         var total = 0
         while (true) {
@@ -581,10 +603,9 @@ object TableFileParser {
             if (count < 0) break
             if (count == 0) continue
             total += count
-            if (total > limit) throw IOException("文件超过大小上限")
+            if (total > limit) throw IOException(limitMessage)
             output.write(buffer, 0, count)
         }
-        return output.toByteArray()
     }
 
     private fun resolveXlsxPath(target: String): String {
@@ -626,6 +647,7 @@ object TableFileParser {
     private const val MAX_EXCEL_COLUMNS = 16_384
     private const val MAX_ZIP_ENTRIES = 4_096
     private const val MAX_RAW_FILE_BYTES = 24 * 1024 * 1024
+    private const val MAX_XLSX_ARCHIVE_BYTES = 128 * 1024 * 1024
     private const val MAX_XML_ENTRY_BYTES = 12 * 1024 * 1024
     private const val MAX_XLSX_UNCOMPRESSED_BYTES = 48L * 1024L * 1024L
     private const val XLSX_MIME =
