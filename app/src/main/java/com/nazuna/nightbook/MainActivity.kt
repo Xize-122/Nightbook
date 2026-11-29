@@ -114,6 +114,7 @@ class MainActivity : ComponentActivity() {
     private var billCandidates by mutableStateOf<List<RecognizedBill>>(emptyList())
     private var billImageError by mutableStateOf<String?>(null)
     private var stageReviewRequestToken by mutableIntStateOf(0)
+    private var recordsReviewRunning by mutableStateOf(false)
     private var recognizingImage by mutableStateOf(false)
     private var imageRecognitionJob: Job? = null
     private var aiSurface by mutableStateOf<AiSurface?>(null)
@@ -159,8 +160,10 @@ class MainActivity : ComponentActivity() {
                 parsed.onSuccess {
                     tableChoiceMd = it.markdown
                     tableChoiceName = it.sourceName
-                }.onFailure {
-                    showNotice(getString(R.string.table_parse_failed))
+                    if (it.truncated) showNotice(it.importNotice(it.sourceName))
+                }.onFailure { error ->
+                    if (error is CancellationException) throw error
+                    showNotice(listOfNotNull(getString(R.string.table_parse_failed), error.message).joinToString(" "))
                 }
             }
         }
@@ -564,6 +567,8 @@ class MainActivity : ComponentActivity() {
 
                 MainTab.RECORDS -> RecordsScreen(
                     onNotify = ::showNotice,
+                    manualReviewRunning = recordsReviewRunning,
+                    onManualReview = ::runRecordsReview,
                     reviewTabRequestToken = stageReviewRequestToken,
                     onReviewTabRequestHandled = { stageReviewRequestToken = 0 },
                     onOpenPhaseReview = { aiSurface = AiSurface.Phase() },
@@ -719,6 +724,25 @@ class MainActivity : ComponentActivity() {
             }
         } else {
             null
+        }
+    }
+
+    private fun runRecordsReview(table: TableFileParser.ParsedTable?) {
+        if (recordsReviewRunning) return
+        recordsReviewRunning = true
+        lifecycleScope.launch {
+            try {
+                val result = ReviewScheduler.runManual(applicationContext, table)
+                val message = when (result) {
+                    ReviewRunResult.Success -> getString(R.string.records_review_success)
+                    ReviewRunResult.Busy -> getString(R.string.review_retry_busy)
+                    is ReviewRunResult.Failure -> getString(R.string.records_review_failed_prefix) + result.reason
+                }
+                showNotice(message)
+                if (table == null) refreshReviewState()
+            } finally {
+                recordsReviewRunning = false
+            }
         }
     }
 

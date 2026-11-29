@@ -67,6 +67,7 @@ import com.nazuna.nightbook.ui.rememberLocalClock
 import com.nazuna.nightbook.data.ImageSlot
 import com.nazuna.nightbook.data.NightbookDatabase
 import com.nazuna.nightbook.data.NotificationParser
+import com.nazuna.nightbook.data.ReviewTodoMatcher
 import com.nazuna.nightbook.data.SmartBillParser
 import com.nazuna.nightbook.data.TodoEntity
 import com.nazuna.nightbook.data.TransactionEntity
@@ -274,16 +275,22 @@ internal fun HomeScreen(
             items(pendingTodos, key = { "pending-todo-${it.id}" }) { todo ->
                 PendingTodoCard(
                     todo = todo,
+                    today = today,
+                    findMatch = { date -> dao.findReviewTodoMatch(todo.copy(date = date)) },
                     onEdit = { editingTodo = todo },
-                    onBreakdown = { breakingDownTodo = todo },
-                    onConfirm = {
-                        runDbAction(
-                            scope = scope,
-                            success = todoConfirmed,
-                            failure = failureMessage,
-                            onNotify = onNotify,
-                        ) {
-                            dao.setTodoStatus(todo.id, "ACTIVE")
+                    onConfirm = { date ->
+                        scope.launch {
+                            val message = try {
+                                when (dao.confirmReviewTodo(todo.id, date)) {
+                                    1 -> todoConfirmed
+                                    -1 -> "所选日期已有相同待办"
+                                    else -> failureMessage
+                                }
+                            } catch (error: Exception) {
+                                if (error is kotlinx.coroutines.CancellationException) throw error
+                                failureMessage
+                            }
+                            onNotify(message)
                         }
                     },
                     onIgnore = {
@@ -662,12 +669,25 @@ private fun PendingTransactionCard(
 @Composable
 private fun PendingTodoCard(
     todo: TodoEntity,
+    today: LocalDate,
+    findMatch: suspend (String) -> ReviewTodoMatcher.Match?,
     onEdit: () -> Unit,
-    onBreakdown: () -> Unit,
-    onConfirm: () -> Unit,
+    onConfirm: (String) -> Unit,
     onIgnore: () -> Unit,
 ) {
     val accent = domainColor(todo.domain)
+    var selectedDate by rememberSaveable(todo.id, todo.date) { mutableStateOf(todo.date) }
+    var match by remember(todo, selectedDate) { mutableStateOf<ReviewTodoMatcher.Match?>(null) }
+    var checked by remember(todo, selectedDate) { mutableStateOf(false) }
+    LaunchedEffect(todo, selectedDate) {
+        try {
+            match = findMatch(selectedDate)
+            checked = true
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            checked = true
+        }
+    }
     NightbookCard {
         Column(modifier = Modifier.clickable(onClick = onEdit)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -700,24 +720,25 @@ private fun PendingTodoCard(
                 )
             }
             Spacer(Modifier.height(4.dp))
-            Text(
-                text = todo.date,
-                color = NightInk.muted,
-                style = MaterialTheme.typography.labelSmall,
-            )
         }
+        TodoDateChoices(today, selectedDate) { selectedDate = it }
+        val note = match?.let {
+            if (it.duplicate) "所选日期已有相同待办「${it.existing.title}」"
+            else ReviewTodoMatcher.note(it.existing)
+        } ?: todo.similarityNote.takeIf { !checked && selectedDate == todo.date }
+        note?.let { Text(it, color = NightInk.muted, style = MaterialTheme.typography.labelSmall) }
         Spacer(Modifier.height(8.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.End,
         ) {
-            TextButton(onClick = onBreakdown) {
-                Text(stringResource(R.string.home_breakdown), color = NightInk.life)
-            }
             TextButton(onClick = onIgnore) {
                 Text(stringResource(R.string.home_ignore), color = NightInk.muted)
             }
-            TextButton(onClick = onConfirm) {
+            TextButton(
+                onClick = { onConfirm(selectedDate) },
+                enabled = selectedDate.isNotBlank() && checked && match?.duplicate != true,
+            ) {
                 Text(stringResource(R.string.home_confirm), color = NightInk.healthy)
             }
         }

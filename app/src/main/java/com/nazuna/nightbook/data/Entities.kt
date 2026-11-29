@@ -60,6 +60,7 @@ data class TodoEntity(
     val completedAt: Long? = null,
     val parentId: Long? = null,
     val transactionId: Long? = null,
+    val similarityNote: String? = null,
 )
 
 /** One nightly review per local day. [date] is both the key and the human-readable day. */
@@ -120,6 +121,7 @@ data class PhasedReviewEntity(
     val modelId: String,
     val createdAt: Long,
     val sources: String? = null,
+    val tableName: String? = null,
 )
 
 @Entity(tableName = "summary_windows", indices = [Index(value = ["endMillis"])])

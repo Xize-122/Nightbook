@@ -278,6 +278,12 @@ abstract class NightbookDao {
     )
     abstract suspend fun unfinishedTodosBefore(tomorrow: String): List<TodoEntity>
 
+    @Query("SELECT * FROM todos WHERE status IN ('PENDING', 'ACTIVE') OR date >= :recentDate ORDER BY date DESC, id DESC")
+    abstract suspend fun reviewTodoCandidates(recentDate: String): List<TodoEntity>
+
+    internal suspend fun findReviewTodoMatch(draft: TodoEntity): ReviewTodoMatcher.Match? =
+        ReviewTodoMatcher.find(draft, reviewTodoCandidates(""))
+
     /**
      * The todo schema has no CONFIRMED status: AI drafts become ACTIVE on confirmation and DONE
      * on completion. Both, plus IGNORED, form the positive/negative feedback sample.
@@ -305,11 +311,44 @@ abstract class NightbookDao {
     open suspend fun saveNightlyReview(review: DailyReviewEntity, newTodos: List<TodoEntity>) {
         val current = dailyReview(review.date)
         if ((current?.coverageEnd ?: 0) <= (review.coverageEnd ?: review.createdAt)) upsertDailyReview(review)
-        newTodos.groupBy { it.date }.forEach { (date, rows) ->
-            val keys = todosInRange(date, java.time.LocalDate.parse(date).plusDays(1).toString())
-                .mapTo(mutableSetOf()) { it.domain to it.title }
-            insertTodos(rows.filter { keys.add(it.domain to it.title) })
+        saveReviewTodos(newTodos)
+    }
+
+    private suspend fun saveReviewTodos(drafts: List<TodoEntity>) {
+        if (drafts.isEmpty()) return
+        val existing = reviewTodoCandidates("").toMutableList()
+        for (draft in drafts) {
+            val match = ReviewTodoMatcher.find(draft, existing)
+            if (match?.duplicate == true) continue
+            val row = draft.copy(similarityNote = match?.let { ReviewTodoMatcher.note(it.existing) })
+            existing += row.copy(id = insertTodo(row))
         }
+    }
+
+    @Transaction
+    open suspend fun saveManualStage(review: PhasedReviewEntity, todos: List<TodoEntity>) {
+        insertPhasedReview(review)
+        saveReviewTodos(todos)
+    }
+
+    @Query("UPDATE todos SET status = 'ACTIVE', date = :date, similarityNote = :note WHERE id = :id AND status = 'PENDING'")
+    protected abstract suspend fun activateReviewTodo(id: Long, date: String, note: String?): Int
+
+    @Transaction
+    open suspend fun confirmReviewTodo(id: Long, date: String): Int {
+        require(date.isNotBlank())
+        val draft = todo(id)?.takeIf { it.status == "PENDING" } ?: return 0
+        val match = findReviewTodoMatch(draft.copy(date = date))
+        if (match?.duplicate == true) return -1
+        return activateReviewTodo(id, date, match?.let { ReviewTodoMatcher.note(it.existing) })
+    }
+
+    @Transaction
+    open suspend fun addConfirmedReviewTodo(todo: TodoEntity): Boolean {
+        val match = findReviewTodoMatch(todo)
+        if (match?.duplicate == true) return false
+        insertTodo(todo.copy(status = "ACTIVE", similarityNote = match?.let { ReviewTodoMatcher.note(it.existing) }))
+        return true
     }
 
     @Query("SELECT * FROM summary_windows WHERE state IN ('PENDING', 'RETRY') AND endMillis <= :now")
@@ -331,9 +370,14 @@ abstract class NightbookDao {
     abstract suspend fun saveSummaryWindow(window: SummaryWindowEntity)
 
     @Transaction
-    open suspend fun finishStage(window: SummaryWindowEntity, review: PhasedReviewEntity?) {
+    open suspend fun finishStage(
+        window: SummaryWindowEntity,
+        review: PhasedReviewEntity?,
+        todos: List<TodoEntity> = emptyList(),
+    ) {
         if (summaryWindow(window.id)?.state in setOf("SAVED", "EMPTY", "EXPIRED", "NO_CAPTURE")) return
         val reviewId = review?.let { insertPhasedReview(it) }
+        saveReviewTodos(todos)
         saveSummaryWindow(window.copy(reviewId = reviewId))
     }
 
@@ -370,6 +414,9 @@ abstract class NightbookDao {
 
     @Query("SELECT * FROM daily_reviews ORDER BY date DESC LIMIT 1")
     abstract fun observeLatestDailyReview(): Flow<DailyReviewEntity?>
+
+    @Query("SELECT * FROM daily_reviews ORDER BY date DESC")
+    abstract fun observeReviewHistory(): Flow<List<DailyReviewEntity>>
 
     @Query("SELECT * FROM daily_reviews WHERE date >= :start AND date < :endExclusive ORDER BY date DESC")
     abstract fun observeDailyReviews(start: String, endExclusive: String): Flow<List<DailyReviewEntity>>
@@ -447,6 +494,9 @@ abstract class NightbookDao {
 
     @Query("SELECT * FROM phased_reviews ORDER BY createdAt DESC LIMIT :limit")
     abstract fun observePhasedReviews(limit: Int = 30): Flow<List<PhasedReviewEntity>>
+
+    @Query("SELECT * FROM phased_reviews ORDER BY endMillis DESC, id DESC")
+    abstract fun observePhaseHistory(): Flow<List<PhasedReviewEntity>>
 
     @Query(
         "SELECT COUNT(*) FROM phased_reviews " +

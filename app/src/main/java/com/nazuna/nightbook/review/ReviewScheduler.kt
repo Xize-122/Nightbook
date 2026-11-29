@@ -3,6 +3,7 @@ package com.nazuna.nightbook.review
 import android.content.Context
 import android.util.Log
 import com.nazuna.nightbook.data.AppPrefs
+import com.nazuna.nightbook.data.TableFileParser
 import com.nazuna.nightbook.service.NazunaNotifier
 import com.nazuna.nightbook.service.NazunaStatus
 import com.nazuna.nightbook.service.NightWatchService
@@ -22,14 +23,14 @@ object ReviewScheduler {
 
     suspend fun runManual(
         context: Context,
-        attachedTableMd: String? = null,
-    ): ReviewRunResult = execute(context, "manual", attachedTableMd)
+        table: TableFileParser.ParsedTable? = null,
+    ): ReviewRunResult = execute(context, "manual", table)
 
     /** Manual review advances the displayed success timestamp only after saving. */
     private suspend fun execute(
         context: Context,
         source: String,
-        attachedTableMd: String? = null,
+        table: TableFileParser.ParsedTable? = null,
     ): ReviewRunResult {
         if (!runMutex.tryLock()) {
             return ReviewRunResult.Busy
@@ -43,7 +44,7 @@ object ReviewScheduler {
                 .onFailure { Log.w(TAG, "Unable to show reviewing notification", it) }
 
             val outcome = try {
-                LlmReviewClient.run(app, attachedTableMd)
+                LlmReviewClient.run(app, attachedTableMd = table?.markdown, tableName = table?.sourceName)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -53,7 +54,7 @@ object ReviewScheduler {
 
             return when (outcome) {
                 is ReviewOutcome.Success -> {
-                    prefs.markReviewSucceeded(outcome.windowEndMillis)
+                    if (table == null) prefs.markReviewSucceeded(outcome.windowEndMillis)
                     runCatching {
                         NazunaNotifier.refresh(
                             app,
@@ -67,7 +68,7 @@ object ReviewScheduler {
 
                 is ReviewOutcome.Failure -> {
                     val reason = outcome.reason.trim().ifBlank { "复盘失败，请稍后补跑。" }
-                    prefs.markReviewFailed(reason)
+                    if (table == null) prefs.markReviewFailed(reason)
                     restoreStandbyNotification(app, prefs)
                     ReviewRunResult.Failure(reason)
                 }
@@ -77,7 +78,7 @@ object ReviewScheduler {
         } catch (error: Exception) {
             Log.e(TAG, "Review scheduler failed ($source)", error)
             val reason = "复盘执行失败，请稍后补跑。"
-            prefs.markReviewFailed(reason)
+            if (table == null) prefs.markReviewFailed(reason)
             restoreStandbyNotification(app, prefs)
             return ReviewRunResult.Failure(reason)
         } finally {

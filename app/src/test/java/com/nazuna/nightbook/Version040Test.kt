@@ -15,6 +15,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import com.nazuna.nightbook.review.parseNotificationAssessments
+import com.nazuna.nightbook.review.resolveReviewTodoDate
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -28,6 +29,17 @@ import java.time.ZoneId
 class Version040Test {
     private val date = LocalDate.parse("2026-11-23")
     private val zone = ZoneId.of("Asia/Hong_Kong")
+
+    @Test fun reviewDatesUseMessageDayAndLeaveUnspecifiedDatesOpen() {
+        val sent = LocalDate.of(2026, 12, 31)
+        assertEquals("2026-12-31", resolveReviewTodoDate("", "TODAY", sent, "今晚发周报"))
+        assertEquals("2027-01-01", resolveReviewTodoDate("", "TOMORROW", sent, "明天发周报"))
+        assertEquals("", resolveReviewTodoDate("", "TOMORROW", sent, "今晚发周报"))
+        assertEquals("2027-01-02", resolveReviewTodoDate("2027-01-02", "", null))
+        assertEquals("", resolveReviewTodoDate("", "TODAY", null))
+        assertEquals("", resolveReviewTodoDate("", "", sent))
+        assertEquals("", resolveReviewTodoDate("2026-02-30", "", sent))
+    }
 
     @Test fun independentStageAndDailySwitches() {
         val plan = SummaryPlan()

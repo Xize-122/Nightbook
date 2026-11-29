@@ -18,7 +18,7 @@ import java.util.Locale
 import java.util.zip.ZipInputStream
 
 /**
- * Zero-dependency table/text reader for the future attachment flow.
+ * Reads files returned by Android's document picker.
  *
  * XLSX is read as an OOXML zip with XmlPullParser (no POI). CSV/TSV become Markdown tables;
  * TXT/MD stay as plain text. Text encodings are decoded strictly as UTF-8 first and fall back
@@ -30,21 +30,36 @@ object TableFileParser {
         val sourceName: String,
         val sheetNames: List<String>,
         val truncated: Boolean,
-    )
+        val warnings: List<String> = emptyList(),
+    ) {
+        fun importNotice(message: String): String = when {
+            warnings.isNotEmpty() -> "$message ${warnings.joinToString("；")}。"
+            truncated -> "$message 部分内容已截断。"
+            else -> message
+        }
+    }
 
     fun parse(context: Context, uri: Uri): ParsedTable {
         val resolver = context.applicationContext.contentResolver
-        val sourceName = querySourceName(context, uri) ?: "未命名文件"
+        val sourceName = querySourceName(context, uri)?.takeIf { it.isNotBlank() } ?: "未命名文件"
         val mime = resolver.getType(uri).orEmpty().lowercase(Locale.ROOT)
         val extension = sourceName.substringAfterLast('.', "").lowercase(Locale.ROOT)
 
-        if (extension == "xlsx" || mime == XLSX_MIME) {
-            val stream = resolver.openInputStream(uri)
-                ?: throw IOException("无法打开表格文件")
-            return stream.use { parseXlsx(it, sourceName) }
-        }
-
-        val bytes = resolver.openInputStream(uri)?.use { input ->
+        val bytes = resolver.openInputStream(uri)?.buffered()?.use { input ->
+            input.mark(4)
+            val header = ByteArray(4)
+            var size = 0
+            while (size < header.size) {
+                val count = input.read(header, size, header.size - size)
+                if (count < 0) break
+                size += count
+            }
+            input.reset()
+            val isZip = size == 4 && header.contentEquals(byteArrayOf(0x50, 0x4b, 0x03, 0x04))
+            if (extension == "xlsx" || mime == XLSX_MIME || isZip) {
+                if (!isZip) throw IOException("文件不是可读取的 XLSX，可能已损坏或加密")
+                return parseXlsx(input, sourceName)
+            }
             readAllLimited(input, MAX_RAW_FILE_BYTES)
         } ?: throw IOException("无法读取文件")
         val text = decodeText(bytes)
@@ -59,6 +74,7 @@ object TableFileParser {
                 maxRows = MAX_ROWS_PER_TABLE,
                 cellLimit = MAX_CELL_CHARS,
             )
+            if (allRows.none { row -> row.cells.any { it.isNotBlank() } }) throw IOException("工作表没有可读取的内容")
             return ParsedTable(
                 markdown = rendered.markdown,
                 sourceName = sourceName,
@@ -76,7 +92,7 @@ object TableFileParser {
                 text
             }
             return ParsedTable(
-                markdown = body.trim(),
+                markdown = body.trim().ifEmpty { throw IOException("文件没有可读取的内容") },
                 sourceName = sourceName,
                 sheetNames = emptyList(),
                 truncated = truncated,
@@ -88,15 +104,21 @@ object TableFileParser {
 
     // ----- XLSX -----
 
-    private fun parseXlsx(input: InputStream, sourceName: String): ParsedTable {
+    internal fun parseXlsx(input: InputStream, sourceName: String): ParsedTable {
         val entries = LinkedHashMap<String, ByteArray>()
         var unpackedBytes = 0L
         ZipInputStream(BufferedInputStream(input)).use { zip ->
             var entry = zip.nextEntry
+            var entryCount = 0
             while (entry != null) {
+                if (++entryCount > MAX_ZIP_ENTRIES) throw IOException("XLSX 文件条目过多")
                 val path = entry.name.replace('\\', '/').trimStart('/')
                 if (!entry.isDirectory && shouldKeepEntry(path)) {
-                    val bytes = readAllLimited(zip, MAX_XML_ENTRY_BYTES)
+                    val bytes = try {
+                        readAllLimited(zip, MAX_XML_ENTRY_BYTES)
+                    } catch (error: IOException) {
+                        throw IOException("无法读取 XLSX 部件 ${path.substringAfterLast('/')}：${error.message}", error)
+                    }
                     unpackedBytes += bytes.size
                     if (unpackedBytes > MAX_XLSX_UNCOMPRESSED_BYTES) {
                         throw IOException("表格解压后过大")
@@ -116,47 +138,58 @@ object TableFileParser {
         if (sheets.isEmpty()) throw IOException("xlsx 中没有可读取的工作表")
 
         val output = StringBuilder()
-        val sheetNames = ArrayList<String>(sheets.size)
-        var truncated = false
+        val sheetNames = sheets.map { it.name }
+        val warnings = mutableListOf<String>()
+        var hasData = false
 
         for ((index, sheet) in sheets.withIndex()) {
-            sheetNames += sheet.name
+            val remaining = MAX_XLSX_REVIEW_CHARS - output.length
+            if (remaining < 160) {
+                warnings += "已达内容上限，未纳入 ${sheets.drop(index).joinToString("、") { it.name }}"
+                break
+            }
             val xml = entries[sheet.path]
-            val heading = "### Sheet: ${inline(sheet.name.ifBlank { "Sheet${index + 1}" })}"
+            val heading = "### ${inline(sheet.name)}"
             if (xml == null) {
-                appendSection(output, heading + "\n_（工作表内容缺失）_")
+                warnings += "「${sheet.name}」缺少工作表数据"
                 continue
             }
-            val worksheet = parseWorksheet(xml, sharedStrings)
+            val worksheet = try {
+                parseWorksheet(xml, sharedStrings)
+            } catch (error: org.xmlpull.v1.XmlPullParserException) {
+                warnings += "「${sheet.name}」无法读取"
+                continue
+            }
+            if (worksheet.totalRows == 0) continue
             val rendered = renderTable(
                 rows = worksheet.rows,
                 maxRows = MAX_ROWS_PER_SHEET,
                 cellLimit = MAX_CELL_CHARS,
+                charLimit = maxOf(80, remaining / (sheets.size - index) - heading.length - 76),
             )
             var section = "$heading\n${rendered.markdown}"
             if (rendered.truncated || worksheet.totalRows > rendered.rowsShown) {
-                truncated = true
-                section += "\n> 本 Sheet 共 ${worksheet.totalRows} 行，已截断为前 ${rendered.rowsShown} 行。"
+                val clipped = "「${sheet.name}」共 ${worksheet.totalRows} 行，纳入 ${rendered.rowsShown} 行，部分内容可能已截断"
+                warnings += clipped
+                section += "\n> $clipped。"
             }
-            if (output.length + section.length > MAX_MARKDOWN_CHARS) {
-                truncated = true
-                appendSection(output, "_（输出达到长度上限，后续 Sheet 已省略）_")
-                break
+            if (output.length + section.length + 2 > MAX_XLSX_REVIEW_CHARS) {
+                warnings += "「${sheet.name}」超出内容上限，未纳入"
+                continue
             }
+            hasData = true
             appendSection(output, section)
         }
 
-        val finalText = if (output.length > MAX_MARKDOWN_CHARS) {
-            truncated = true
-            output.toString().take(MAX_MARKDOWN_CHARS) + "\n\n_（内容达到长度上限，已截断）_"
-        } else {
-            output.toString().trim()
-        }
+        if (!hasData) throw IOException(
+            warnings.joinToString("；").ifBlank { "XLSX 中没有可读取的非空单元格" },
+        )
         return ParsedTable(
-            markdown = finalText,
+            markdown = output.toString(),
             sourceName = sourceName,
             sheetNames = sheetNames,
-            truncated = truncated,
+            truncated = warnings.isNotEmpty(),
+            warnings = warnings,
         )
     }
 
@@ -196,14 +229,11 @@ object TableFileParser {
                     val name = attribute(parser, "name").orEmpty().trim()
                     val relationshipId = attribute(parser, "id")
                     val resolved = relationshipId?.let(relationships::get)
-                        ?.let(::resolveXlsxPath)
-                        ?.takeIf(entries::containsKey)
-                    val fallback = "xl/worksheets/sheet${result.size + 1}.xml"
-                        .takeIf(entries::containsKey)
+                    val fallback = if (relationships.isEmpty()) {
+                        "xl/worksheets/sheet${result.size + 1}.xml".takeIf(entries::containsKey)
+                    } else null
                     val path = resolved ?: fallback
-                    if (path != null) {
-                        result += SheetDescriptor(name.ifBlank { "Sheet${result.size + 1}" }, path)
-                    }
+                    result += SheetDescriptor(name.ifBlank { "Sheet${result.size + 1}" }, path)
                 }
                 event = parser.next()
             }
@@ -223,7 +253,10 @@ object TableFileParser {
                 if (event == XmlPullParser.START_TAG && localName(parser) == "Relationship") {
                     val id = attribute(parser, "Id")
                     val target = attribute(parser, "Target")
-                    if (!id.isNullOrBlank() && !target.isNullOrBlank()) {
+                    if (!id.isNullOrBlank() && !target.isNullOrBlank() &&
+                        attribute(parser, "Type").orEmpty().endsWith("/worksheet") &&
+                        !attribute(parser, "TargetMode").equals("External", ignoreCase = true)
+                    ) {
                         result[id] = resolveXlsxPath(target)
                     }
                 }
@@ -282,7 +315,7 @@ object TableFileParser {
             currentRow = null
         }
 
-        try {
+        run {
             val parser = newParser(bytes)
             var event = parser.eventType
             while (event != XmlPullParser.END_DOCUMENT) {
@@ -319,10 +352,11 @@ object TableFileParser {
                                     "b" -> if (cellValue.trim() == "1") "TRUE" else "FALSE"
                                     else -> cellValue
                                 }
-                                val column = cellRef?.let(::columnIndex)?.takeIf { it >= 0 }
-                                    ?: row.size
-                                while (row.size < column) row += ""
-                                if (row.size == column) row += value else row[column] = value
+                                val column = cellRef?.let(::columnIndex) ?: row.size
+                                if (column in 0 until MAX_EXCEL_COLUMNS) {
+                                    while (row.size < column) row += ""
+                                    if (row.size == column) row += value else row[column] = value
+                                }
                             }
                             inCell = false
                             cellRef = null
@@ -335,9 +369,6 @@ object TableFileParser {
                 }
                 event = parser.next()
             }
-        } catch (_: Exception) {
-            // Return whatever complete rows were read; the caller marks the sheet as truncated only
-            // when the row budget was hit. A malformed sheet produces a readable partial table.
         }
         finishRow()
         return Worksheet(rows = rows, totalRows = totalRows)
@@ -351,6 +382,7 @@ object TableFileParser {
             if (upper !in 'A'..'Z') break
             sawLetter = true
             value = value * 26 + (upper - 'A' + 1)
+            if (value > MAX_EXCEL_COLUMNS) return -1
         }
         return if (sawLetter) value - 1 else -1
     }
@@ -432,29 +464,48 @@ object TableFileParser {
 
     // ----- Markdown rendering -----
 
-    private fun renderTable(rows: List<Row>, maxRows: Int, cellLimit: Int): RenderedTable {
+    private fun renderTable(
+        rows: List<Row>, maxRows: Int, cellLimit: Int, charLimit: Int = MAX_XLSX_REVIEW_CHARS,
+    ): RenderedTable {
         val shown = if (rows.size > maxRows) rows.take(maxRows) else rows
-        val truncated = rows.size > maxRows
         if (shown.isEmpty()) {
-            return RenderedTable(markdown = "_（空表）_", truncated = truncated, rowsShown = 0)
+            return RenderedTable(markdown = "_（空表）_", truncated = false, rowsShown = 0)
         }
-        val width = shown.maxOf { it.cells.size }.coerceAtLeast(1)
-        val normalized = shown.map { row ->
-            List(width) { column -> sanitizeCell(row.cells.getOrNull(column).orEmpty(), cellLimit) }
-        }
+        val actualWidth = shown.maxOf { it.cells.size }.coerceAtLeast(1)
+        val width = minOf(actualWidth, (charLimit / 18).coerceAtLeast(1))
+        val compactCellLimit = minOf(cellLimit, (charLimit / (width * 3)).coerceAtLeast(2))
         val builder = StringBuilder()
-        appendMarkdownRow(builder, normalized.first())
-        builder.append('|')
-        repeat(width) { builder.append(" --- |") }
-        builder.append('\n')
-        normalized.drop(1).forEach { row -> appendMarkdownRow(builder, row) }
+        var rowsShown = 0
+        for (row in shown) {
+            val renderedRow = buildString {
+                appendMarkdownRow(this, List(width) { column ->
+                    sanitizeCell(row.cells.getOrNull(column).orEmpty(), compactCellLimit)
+                })
+                if (rowsShown == 0) {
+                    append('|')
+                    repeat(width) { append(" --- |") }
+                    append('\n')
+                }
+            }
+            if (builder.length + renderedRow.length > charLimit) {
+                if (rowsShown == 0) {
+                    builder.append(renderedRow.take(charLimit)).append("…")
+                    rowsShown = 1
+                }
+                break
+            }
+            builder.append(renderedRow)
+            rowsShown++
+        }
+        val truncated = rowsShown < rows.size || width < actualWidth || shown.take(rowsShown)
+            .any { row -> row.cells.take(width).any { it.length > compactCellLimit } }
         if (truncated) {
-            builder.append("\n> 共 ${rows.size} 行，已截断为前 $maxRows 行。")
+            builder.append("\n> 预览前 $rowsShown 行，部分内容已截断。")
         }
         return RenderedTable(
             markdown = builder.toString().trimEnd(),
             truncated = truncated,
-            rowsShown = shown.size,
+            rowsShown = rowsShown,
         )
     }
 
@@ -559,7 +610,7 @@ object TableFileParser {
             .find(this)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: Int.MAX_VALUE
 
     private data class Row(val cells: List<String>)
-    private data class SheetDescriptor(val name: String, val path: String)
+    private data class SheetDescriptor(val name: String, val path: String?)
     private data class Worksheet(val rows: List<Row>, val totalRows: Int)
     private data class RenderedTable(
         val markdown: String,
@@ -571,7 +622,9 @@ object TableFileParser {
     private const val MAX_ROWS_PER_TABLE = 300
     private const val MAX_CELL_CHARS = 1_000
     private const val MAX_TEXT_CHARS = 30_000
-    private const val MAX_MARKDOWN_CHARS = 60_000
+    private const val MAX_XLSX_REVIEW_CHARS = 19_600
+    private const val MAX_EXCEL_COLUMNS = 16_384
+    private const val MAX_ZIP_ENTRIES = 4_096
     private const val MAX_RAW_FILE_BYTES = 24 * 1024 * 1024
     private const val MAX_XML_ENTRY_BYTES = 12 * 1024 * 1024
     private const val MAX_XLSX_UNCOMPRESSED_BYTES = 48L * 1024L * 1024L
