@@ -37,7 +37,7 @@
     <string name="home_retry_title">昨晚的复盘没有跑完</string>
     <string name="home_retry_action">立即补跑复盘</string>
     <string name="home_retry_running">正在补跑复盘…</string>
-    <string name="home_spend_24h">过去24h支出</string>
+    <string name="home_spend_24h">今日已确认支出</string>
     <string name="home_screen_today">今日亮屏时长</string>
     <string name="home_money_format">¥%1$s</string>
     <string name="home_minutes_format">%1$d 分钟</string>
@@ -107,13 +107,16 @@
     <string name="records_review_success">复盘完成，已经写进今夜。</string>
     <string name="records_review_failed_prefix">复盘失败：</string>
 
-    <string name="settings_kicker">NIGHT COVENANT · 只属于今晚的约定</string>
+    <string name="settings_page_capture">通知</string>
+    <string name="settings_page_models">模型</string>
+    <string name="settings_page_reviews">复盘</string>
+    <string name="settings_page_appearance">角色</string>
+    <string name="settings_page_data">数据</string>
     <string name="settings_permissions_title">权限体检</string>
     <string name="settings_permissions_hint">四盏灯都亮起来，七草荠才能看住通知、屏幕、电量与截屏。</string>
     <string name="permission_listener">通知使用权</string>
     <string name="permission_listener_desc">读取白名单通知，自动记账并脱敏验证码。</string>
     <string name="permission_listener_disconnected">已授权，但监听服务当前未连接；点这一行请求重新绑定。</string>
-    <string name="permission_listener_rebind_requested">已请求重连通知监听，等系统把服务接回来。</string>
     <string name="permission_listener_not_connected">未连接</string>
     <string name="permission_listener_repair_hint">系统记住了授权，却没有把监听服务接回来。先点「强修复」；仍不行就打开系统通知使用权，把彻夜手帐开关关一次再打开。下面的诊断信息可用来判断是系统没绑定还是组件启动失败。</string>
     <string name="permission_listener_force_rebind">强修复监听</string>
@@ -152,15 +155,12 @@
     <string name="settings_whitelist_no_apps">没有找到可显示的应用。</string>
     <string name="settings_whitelist_save">保存白名单</string>
     <string name="settings_whitelist_saved">白名单已更新，共 %1$d 个应用。</string>
-    <string name="settings_ai_title">AI 与复盘</string>
+    <string name="settings_ai_title">模型服务</string>
     <string name="settings_ai_hint">兼容 OpenAI 协议，密钥只留在本机。</string>
     <string name="settings_base_url">Base URL</string>
     <string name="settings_api_key">API Key</string>
     <string name="settings_save_ai">保存 AI 配置</string>
     <string name="settings_config_saved">AI 配置已保存。</string>
-    <string name="settings_review_time">每日复盘时间</string>
-    <string name="settings_review_time_hint">修改后会立即重置 AlarmManager。</string>
-    <string name="settings_review_time_saved">复盘已改到 %1$s，闹钟重新排好了。</string>
     <string name="settings_tomorrow_override">明日工作日状态</string>
     <string name="settings_override_hint">自动模式按内置的 2026–2027 法定节假日与调休判断。</string>
     <string name="settings_override_auto">自动识别</string>
@@ -172,7 +172,7 @@
     <string name="settings_restday">休息日</string>
     <string name="settings_backup_title">本地数据备份</string>
     <string name="settings_backup_hint">通过系统文件选择器导出或恢复 JSON。</string>
-    <string name="settings_backup_scope">备份包含全部四张表：通知日志、账单、待办、每日复盘。头像与背景图不在其中。</string>
+    <string name="settings_backup_scope">备份包含通知、账单、待办、复盘、聊天、月统计和总结计划及进度。图片、截图队列、凭证和缓存保留在本机。</string>
     <string name="settings_export">一键导出 JSON</string>
     <string name="settings_restore">从 JSON 恢复</string>
     <string name="settings_backup_success">备份已导出。</string>
@@ -388,30 +388,20 @@
     <string name="settings_persona_version">v0.3.9.1 · NIGHT COVENANT</string>
     <string name="settings_persona_kernel_hint">完整人设已随 v0.3.9.1 打进包内。闲聊保留人设；复盘只在第一句打招呼使用人设，正文改为固定机械格式。设置里的台词补充只叠加闲聊与招呼语气。</string>
 
-    <string name="settings_auto_summary_title">阶段性自动总结</string>
-    <string name="settings_auto_summary_hint">到点让七草荠自己翻一遍这一段的通知与账单。</string>
-    <string name="settings_auto_summary_body">自动总结会写入阶段复盘历史，并在通知栏回你一句；不替代 22:30 的每日复盘。窗口从上次成功总结开始，最多回看 24 小时。</string>
-    <string name="settings_auto_summary_off">关闭</string>
-    <string name="settings_auto_summary_fixed">12:00 / 18:00</string>
-    <string name="settings_auto_summary_every2h">每 2 小时</string>
-    <string name="settings_auto_summary_next">下一次：%1$s</string>
-    <string name="settings_auto_summary_last">上次成功：%1$s</string>
-    <string name="settings_auto_summary_never">还没有自动总结过</string>
-    <string name="settings_auto_summary_mode_saved">自动总结频率已保存，下一次闹钟已重排。</string>
 
     <string name="settings_ai_filter_title">AI 消息筛选</string>
-    <string name="settings_ai_filter_hint">先让模型评估，再只删高置信度闲聊和广告。</string>
-    <string name="settings_ai_filter_body">通知到达后会批量评估标题与脱敏正文。只有判断为闲聊、广告或垃圾信息，且置信度足够的通知日志才会被删除；工作、账单、安全、生活信息和不确定内容保留。交易、待办、复盘不会被删除，筛掉的通知不可恢复。</string>
+    <string name="settings_ai_filter_hint">评估后排除高置信度闲聊、广告和垃圾信息。</string>
+    <string name="settings_ai_filter_body">模型评估前会脱敏标题和正文。高置信度的无关通知从总结中排除，48 小时内可在最近排除中恢复。交易、待办和总结历史继续保留。</string>
     <string name="settings_ai_filter_toggle">自动筛选新通知</string>
     <string name="settings_ai_filter_toggle_hint">延迟两分钟成批处理，复盘前也会补筛。</string>
-    <string name="settings_ai_filter_rule">删除门槛：CASUAL / AD / SPAM 且置信度≥0.85；本地再拦截会议、项目、金额、验证码、日程等关键词。</string>
+    <string name="settings_ai_filter_rule">排除要求每个片段均达到 0.85 置信度，本地规则优先保留会议、金额、安全和行动线索。</string>
     <string name="settings_ai_filter_run">立即筛选</string>
     <string name="settings_ai_filter_running">筛选中…</string>
     <string name="settings_ai_filter_never">还没筛选过</string>
-    <string name="settings_ai_filter_last">上次：%1$s · 删 %2$d / 留 %3$d</string>
+    <string name="settings_ai_filter_last">上次：%1$s · 排除 %2$d / 保留 %3$d</string>
     <string name="settings_ai_filter_enabled">AI 消息筛选已开启。</string>
     <string name="settings_ai_filter_disabled">AI 消息筛选已关闭。</string>
     <string name="settings_ai_filter_disabled_hint">先打开自动筛选开关。</string>
     <string name="settings_ai_filter_failed">筛选失败：%1$s</string>
-    <string name="settings_ai_filter_done">评估 %1$d 条，删除 %2$d 条，保留 %3$d 条。</string>
+    <string name="settings_ai_filter_done">评估 %1$d 条，排除 %2$d 条，保留 %3$d 条。</string>
 </resources>

@@ -75,22 +75,24 @@
             android:foregroundServiceType="dataSync"
             android:stopWithTask="false" />
 
-        <!-- 每日复盘定时器的显式 PendingIntent 接收器。 -->
-        <receiver
-            android:name=".review.ReviewAlarmReceiver"
-            android:exported="false" />
+        <service
+            android:name=".review.SummaryJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
-        <!-- 12:00 / 18:00 / 每两小时的阶段自动总结闹钟。 -->
+        <!-- 总结计划的显式闹钟接收器。 -->
         <receiver
             android:name=".review.SummaryAlarmReceiver"
             android:exported="false" />
 
-        <!-- 重启后重新排 22:30 日复盘与自动阶段总结闹钟。 -->
+        <!-- 重启或本地时间变化后重排总结闹钟。 -->
         <receiver
             android:name=".review.BootReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
         </receiver>

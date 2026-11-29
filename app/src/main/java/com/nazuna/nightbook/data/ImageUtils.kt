@@ -92,20 +92,25 @@ object ImageUtils {
     }
 
     /** Copies once, normalizes, and deletes the temporary file. */
-    fun toDataUrl(context: Context, uri: Uri): String? {
+    fun toDataUrl(context: Context, uri: Uri, crop: ClosedFloatingPointRange<Float> = 0f..1f): String? {
         val file = cacheImage(context, uri) ?: return null
         return try {
-            toDataUrl(file)
+            toDataUrl(file, crop)
         } finally {
             file.delete()
         }
     }
 
     /** Normalizes an already-cached image file. */
-    fun toDataUrl(file: File): String? {
+    fun toDataUrl(file: File, crop: ClosedFloatingPointRange<Float> = 0f..1f): String? {
         if (!file.isFile || file.length() <= 0L) return null
-        val original = decode(file) ?: return null
-        val target = scaled(original)
+        val original = decode(file, crop) ?: return null
+        val cropped = if (crop.start > 0f || crop.endInclusive < 1f) {
+            val top = (original.height * crop.start).toInt().coerceIn(0, original.height - 1)
+            val end = (original.height * crop.endInclusive).toInt().coerceIn(top + 1, original.height)
+            Bitmap.createBitmap(original, 0, top, original.width, end - top)
+        } else original
+        val target = scaled(cropped)
         return try {
             val bytes = ByteArrayOutputStream()
             if (!target.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, bytes)) {
@@ -118,31 +123,32 @@ object ImageUtils {
         } catch (_: OutOfMemoryError) {
             null
         } finally {
-            if (target !== original) target.recycle()
+            if (target !== cropped) target.recycle()
+            if (cropped !== original) cropped.recycle()
             original.recycle()
         }
     }
 
-    private fun decode(file: File): Bitmap? {
+    private fun decode(file: File, crop: ClosedFloatingPointRange<Float>): Bitmap? {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val decoded = runCatching {
                 ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
-                    decoder.setTargetSampleSize(sampleSize(info.size.width, info.size.height))
+                    decoder.setTargetSampleSize(sampleSize(info.size.width, info.size.height, crop))
                     decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 }
             }.getOrNull()
             if (decoded != null) return decoded
         }
-        return decodeWithBitmapFactory(file)
+        return decodeWithBitmapFactory(file, crop)
     }
 
-    private fun decodeWithBitmapFactory(file: File): Bitmap? {
+    private fun decodeWithBitmapFactory(file: File, crop: ClosedFloatingPointRange<Float>): Bitmap? {
         return try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(file.path, bounds)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
             val options = BitmapFactory.Options().apply {
-                inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight)
+                inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, crop)
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
             BitmapFactory.decodeFile(file.path, options)
@@ -153,9 +159,9 @@ object ImageUtils {
         }
     }
 
-    private fun sampleSize(width: Int, height: Int): Int {
+    private fun sampleSize(width: Int, height: Int, crop: ClosedFloatingPointRange<Float>): Int {
         var sample = 1
-        val longEdge = maxOf(width, height)
+        val longEdge = maxOf(width, (height * (crop.endInclusive - crop.start)).toInt(), height / 8)
         while (longEdge / sample > MAX_EDGE * 2) sample *= 2
         return sample
     }

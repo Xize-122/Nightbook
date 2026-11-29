@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -107,6 +108,11 @@ class MainActivity : ComponentActivity() {
     private var permissionRefreshTick by mutableIntStateOf(0)
     private var neonNotice by mutableStateOf<NeonNotice?>(null)
     private var requestedTabOrdinal by mutableStateOf<Int?>(null)
+    private var billImageUri by mutableStateOf<Uri?>(null)
+    private var billImageChannel by mutableStateOf("")
+    private var billCrop by mutableStateOf<ClosedFloatingPointRange<Float>>(0f..1f)
+    private var billCandidates by mutableStateOf<List<RecognizedBill>>(emptyList())
+    private var billImageError by mutableStateOf<String?>(null)
     private var stageReviewRequestToken by mutableIntStateOf(0)
     private var recognizingImage by mutableStateOf(false)
     private var imageRecognitionJob: Job? = null
@@ -166,6 +172,15 @@ class MainActivity : ComponentActivity() {
             quickExpenseRequested = savedInstanceState.getBoolean(STATE_QUICK_EXPENSE, false)
             quickBillSeed = savedInstanceState.getString(STATE_QUICK_BILL_SEED).orEmpty()
             quickBillLaunchToken = savedInstanceState.getLong(STATE_QUICK_BILL_TOKEN, 0L)
+            savedInstanceState.getBundle("billImage")?.let { state ->
+                billImageUri = state.getString("uri")?.let(Uri::parse)
+                billImageChannel = state.getString("channel").orEmpty()
+                billCrop = state.getFloat("cropStart", 0f)..state.getFloat("cropEnd", 1f)
+                @Suppress("DEPRECATION")
+                quickBillPrefill = state.getSerializable("prefill") as? RecognizedBill
+                quickBillChannel = state.getString("draftChannel").orEmpty()
+                quickBillTitle = state.getString("title")
+            }
         }
 
         enableEdgeToEdge(
@@ -178,7 +193,7 @@ class MainActivity : ComponentActivity() {
                 Box(modifier = Modifier.fillMaxSize()) {
                     NightbookApp()
                     val hidesPlusMenu = aiSurface != null || quickExpenseRequested ||
-                        recognizingImage || newTodoOpen || imageChoiceUri != null ||
+                        billImageUri != null || recognizingImage || newTodoOpen || imageChoiceUri != null ||
                         tableChoiceMd != null || tableParsing
                     ExpandableActionMenu(
                         visible = !hidesPlusMenu,
@@ -234,7 +249,12 @@ class MainActivity : ComponentActivity() {
                                 sourceChannel = quickBillChannel.ifBlank {
                                     stringResource(R.string.quick_channel)
                                 },
+                                screenshotUri = billImageUri?.toString(),
+                                onRetryImage = billImageUri?.let { uri ->
+                                    { quickExpenseRequested = false; prepareBillImage(uri, billImageChannel, reset = false) }
+                                },
                                 onDismiss = {
+                                    billImageUri = null
                                     quickExpenseRequested = false
                                     quickBillSeed = ""
                                     quickBillPrefill = null
@@ -245,6 +265,22 @@ class MainActivity : ComponentActivity() {
                                 onNotify = ::showNotice,
                             )
                         }
+                    }
+
+                    if (billImageUri != null && !recognizingImage && !quickExpenseRequested) {
+                        val uri = requireNotNull(billImageUri)
+                        com.nazuna.nightbook.ui.BillImageDialog(
+                            uri = uri, crop = billCrop, candidates = billCandidates, error = billImageError,
+                            onCrop = { billCrop = it; billCandidates = emptyList() },
+                            onDismiss = { billImageUri = null; billCandidates = emptyList() },
+                            onRecognize = {
+                                startImageRecognition(uri, getString(R.string.screenshot_confirm_title), billImageChannel)
+                            },
+                            onChoose = { candidate ->
+                                openQuickBill(prefill = candidate, channel = billImageChannel,
+                                    title = getString(R.string.screenshot_confirm_title))
+                            },
+                        )
                     }
 
                     if (recognizingImage) {
@@ -322,11 +358,7 @@ class MainActivity : ComponentActivity() {
                                     Button(
                                         onClick = {
                                             imageChoiceUri = null
-                                            startImageRecognition(
-                                                uri = uri,
-                                                title = getString(R.string.screenshot_confirm_title),
-                                                channel = getString(R.string.image_local_channel),
-                                            )
+                                            prepareBillImage(uri, getString(R.string.image_local_channel))
                                         },
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
@@ -421,7 +453,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        ReviewScheduler.scheduleNext(this)
         if (savedInstanceState == null) handleIncomingIntent(intent)
         requestStartupPermissions()
     }
@@ -441,6 +472,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         permissionRefreshTick++
+        SummaryScheduler.scheduleNext(applicationContext)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -453,12 +485,22 @@ class MainActivity : ComponentActivity() {
         outState.putBoolean(STATE_QUICK_EXPENSE, quickExpenseRequested)
         outState.putString(STATE_QUICK_BILL_SEED, quickBillSeed)
         outState.putLong(STATE_QUICK_BILL_TOKEN, quickBillLaunchToken)
+        if (billImageUri != null) outState.putBundle("billImage", Bundle().apply {
+            putString("uri", billImageUri.toString())
+            putString("channel", billImageChannel)
+            putFloat("cropStart", billCrop.start)
+            putFloat("cropEnd", billCrop.endInclusive)
+            putSerializable("prefill", quickBillPrefill)
+            putString("draftChannel", quickBillChannel)
+            putString("title", quickBillTitle)
+        })
         super.onSaveInstanceState(outState)
     }
 
     @Composable
     private fun NightbookApp() {
         val context = LocalContext.current
+        val focusManager = LocalFocusManager.current
         val prefs = remember(context) { AppPrefs(context.applicationContext) }
         var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
         var imageRevision by rememberSaveable { mutableIntStateOf(0) }
@@ -467,11 +509,13 @@ class MainActivity : ComponentActivity() {
 
         LaunchedEffect(requestedTabOrdinal) {
             val target = requestedTabOrdinal ?: return@LaunchedEffect
+            focusManager.clearFocus(force = true)
             selectedTabIndex = target.coerceIn(tabs.indices)
             requestedTabOrdinal = null
         }
 
         BackHandler(enabled = selectedTab != MainTab.HOME) {
+            focusManager.clearFocus(force = true)
             selectedTabIndex = MainTab.HOME.ordinal
             refreshReviewState()
         }
@@ -523,6 +567,7 @@ class MainActivity : ComponentActivity() {
                     reviewTabRequestToken = stageReviewRequestToken,
                     onReviewTabRequestHandled = { stageReviewRequestToken = 0 },
                     onOpenPhaseReview = { aiSurface = AiSurface.Phase() },
+                    onOpenScreenshot = { uri -> prepareBillImage(uri, getString(R.string.screenshot_channel)) },
                 )
 
                 MainTab.SETTINGS -> SettingsScreen(
@@ -543,6 +588,7 @@ class MainActivity : ComponentActivity() {
             BottomNav(
                 selected = selectedTab,
                 onSelect = { tab ->
+                    if (selectedTab != tab) focusManager.clearFocus(force = true)
                     selectedTabIndex = tab.ordinal
                     if (tab == MainTab.HOME) refreshReviewState()
                 },
@@ -702,11 +748,7 @@ class MainActivity : ComponentActivity() {
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
         consumeSharedImage(intent)?.let { uri ->
-            startImageRecognition(
-                uri = uri,
-                title = getString(R.string.screenshot_confirm_title),
-                channel = getString(R.string.share_image_channel),
-            )
+            prepareBillImage(uri, getString(R.string.share_image_channel))
             return
         }
         consumeBillLaunchIntent(intent)?.let { launch ->
@@ -782,11 +824,7 @@ class MainActivity : ComponentActivity() {
                     showNotice(getString(R.string.screenshot_uri_missing))
                     return
                 }
-                startImageRecognition(
-                    uri = uri,
-                    title = getString(R.string.screenshot_confirm_title),
-                    channel = getString(R.string.screenshot_channel),
-                )
+                prepareBillImage(uri, getString(R.string.screenshot_channel))
             }
         }
     }
@@ -798,6 +836,7 @@ class MainActivity : ComponentActivity() {
         title: String? = null,
         channel: String = "",
     ) {
+        if (prefill == null) billImageUri = null
         quickBillSeed = seed
         quickBillPrefill = prefill
         quickBillHint = hint
@@ -806,6 +845,16 @@ class MainActivity : ComponentActivity() {
         quickExpenseRequested = true
         quickBillLaunchToken++
         aiSurface = null
+    }
+
+    private fun prepareBillImage(uri: Uri, channel: String, reset: Boolean = true) {
+        cancelImageRecognition()
+        quickExpenseRequested = false
+        billImageUri = uri
+        billImageChannel = channel
+        billImageError = null
+        billCandidates = emptyList()
+        if (reset) billCrop = 0f..1f
     }
 
     private fun startImageRecognition(
@@ -821,28 +870,24 @@ class MainActivity : ComponentActivity() {
         imageRecognitionJob = lifecycleScope.launch {
             try {
                 val dataUrl = withContext(Dispatchers.IO) {
-                    ImageUtils.toDataUrl(applicationContext, uri)
+                    ImageUtils.toDataUrl(applicationContext, uri, billCrop)
                 }
                 if (dataUrl.isNullOrBlank()) {
                     recognizingImage = false
-                    showNotice(getString(R.string.screenshot_no_data))
+                    billImageError = getString(R.string.screenshot_no_data)
                     return@launch
                 }
-                val bill = LlmReviewClient.recognizeBillFromImage(applicationContext, dataUrl)
+                billCandidates = LlmReviewClient.recognizeBillFromImage(applicationContext, dataUrl)
                 recognizingImage = false
-                openQuickBill(
-                    prefill = bill,
-                    title = title,
-                    channel = channel,
-                )
+                if (billCandidates.size == 1 && billCandidates.first().status == "PAID") {
+                    openQuickBill(prefill = billCandidates.first(), title = title, channel = channel)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 recognizingImage = false
-                showNotice(
-                    error.message?.takeIf { it.isNotBlank() }
-                        ?: getString(R.string.screenshot_recognize_failed),
-                )
+                billImageError = error.message?.takeIf { it.isNotBlank() }
+                    ?: getString(R.string.screenshot_recognize_failed)
             }
         }
     }

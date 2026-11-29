@@ -32,6 +32,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.annotation.StringRes
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -49,6 +51,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -60,6 +64,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,6 +72,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -79,19 +85,17 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.app.NotificationManagerCompat
 import com.nazuna.nightbook.R
 import com.nazuna.nightbook.data.AgentModel
-import com.nazuna.nightbook.data.AutoSummaryMode
 import com.nazuna.nightbook.data.AppPrefs
 import com.nazuna.nightbook.data.BiweeklyManager
 import com.nazuna.nightbook.data.CleanupCounts
 import com.nazuna.nightbook.data.ImageSlot
-import com.nazuna.nightbook.data.NightbookBackup
+import com.nazuna.nightbook.data.PortableBackup
 import com.nazuna.nightbook.data.NightbookDatabase
 import com.nazuna.nightbook.data.TomorrowOverride
 import com.nazuna.nightbook.review.HolidayCalendar
 import com.nazuna.nightbook.review.LlmReviewClient
 import com.nazuna.nightbook.review.PhoneStatsCollector
 import com.nazuna.nightbook.review.AiMessageFilter
-import com.nazuna.nightbook.review.ReviewScheduler
 import com.nazuna.nightbook.review.SummaryScheduler
 import com.nazuna.nightbook.service.NightNotificationListener
 import com.nazuna.nightbook.ui.NightInk
@@ -109,6 +113,14 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+private enum class SettingsPage(@StringRes val label: Int) {
+    CAPTURE(R.string.settings_page_capture),
+    MODELS(R.string.settings_page_models),
+    REVIEWS(R.string.settings_page_reviews),
+    APPEARANCE(R.string.settings_page_appearance),
+    DATA(R.string.settings_page_data),
+}
+
 @Composable
 internal fun SettingsScreen(
     permissionRefreshTick: Int,
@@ -118,7 +130,8 @@ internal fun SettingsScreen(
     val context = LocalContext.current
     val appContext = context.applicationContext
     val prefs = remember(appContext) { AppPrefs(appContext) }
-    val dao = remember(appContext) { NightbookDatabase.get(appContext).dao() }
+    val database = remember(appContext) { NightbookDatabase.get(appContext) }
+    val dao = database.dao()
     val scope = rememberCoroutineScope()
 
     var listenerEnabled by remember { mutableStateOf(isNotificationListenerEnabled(context)) }
@@ -204,11 +217,13 @@ internal fun SettingsScreen(
     var showWhitelistDialog by remember { mutableStateOf(false) }
     var whitelistCount by remember { mutableIntStateOf(prefs.notificationWhitelist.size) }
 
-    var baseUrl by remember { mutableStateOf(prefs.apiBaseUrl) }
+    var baseUrl by rememberSaveable { mutableStateOf(prefs.apiBaseUrl) }
     var apiKey by remember { mutableStateOf(prefs.apiKey) }
     var modelPool by remember { mutableStateOf(prefs.modelPool) }
     var activeModelId by remember { mutableStateOf(prefs.activeModelId) }
-    var autoSummaryMode by remember { mutableStateOf(prefs.autoSummaryMode) }
+    var plan by remember { mutableStateOf(prefs.summaryPlan) }
+    var screenshotMode by remember { mutableStateOf(prefs.screenshotMode) }
+    var excludedVisible by rememberSaveable { mutableStateOf(false) }
     var aiFilterEnabled by remember { mutableStateOf(prefs.aiMessageFilterEnabled) }
     var aiFilterRunning by remember { mutableStateOf(false) }
     var manualModelId by rememberSaveable { mutableStateOf("") }
@@ -240,9 +255,8 @@ internal fun SettingsScreen(
     var cleanupBusy by remember { mutableStateOf(false) }
     var cleanupCounts by remember { mutableStateOf<CleanupCounts?>(null) }
     var pendingCleanupRange by remember { mutableStateOf<Pair<Long, Long>?>(null) }
-    var reviewTime by remember { mutableStateOf(prefs.reviewTime) }
     var tomorrowOverride by remember { mutableStateOf(prefs.tomorrowOverride) }
-    val tomorrow = remember { LocalDate.now().plusDays(1) }
+    val tomorrow = com.nazuna.nightbook.ui.rememberLocalDay().plusDays(1)
     val tomorrowWorkday = when (tomorrowOverride) {
         TomorrowOverride.FORCE_WORKDAY -> true
         TomorrowOverride.FORCE_RESTDAY -> false
@@ -258,8 +272,7 @@ internal fun SettingsScreen(
         scope.launch {
             val ok = runCatching {
                 withContext(Dispatchers.IO) {
-                    val snapshot = dao.exportSnapshot()
-                    val text = NightbookBackup.encode(snapshot)
+                    val text = PortableBackup.export(database, prefs)
                     context.contentResolver.openOutputStream(uri, "wt")?.use { stream ->
                         stream.write(text.toByteArray(Charsets.UTF_8))
                     } ?: throw IOException("Unable to open backup destination")
@@ -283,12 +296,15 @@ internal fun SettingsScreen(
                     val text = context.contentResolver.openInputStream(uri)?.use { stream ->
                         stream.bufferedReader(Charsets.UTF_8).readText()
                     } ?: throw IOException("Unable to open backup")
-                    val snapshot = NightbookBackup.decode(text)
-                    dao.replaceSnapshot(snapshot)
+                    PortableBackup.restore(database, prefs, text)
                 }
             }.isSuccess
             backupBusy = false
             pendingRestoreUri = null
+            if (ok) {
+                plan = prefs.summaryPlan
+                SummaryScheduler.scheduleNext(appContext)
+            }
             onNotify(
                 context.getString(
                     if (ok) R.string.settings_restore_success else R.string.settings_restore_failed,
@@ -306,8 +322,7 @@ internal fun SettingsScreen(
 
 
     fun saveAiConfig() {
-        prefs.apiBaseUrl = baseUrl
-        prefs.apiKey = apiKey
+        prefs.saveModelConnection(baseUrl, apiKey)
         baseUrl = prefs.apiBaseUrl
         modelPool = prefs.modelPool
         activeModelId = prefs.activeModelId
@@ -389,7 +404,7 @@ internal fun SettingsScreen(
         balanceBusy = true
         scope.launch {
             val result = runCatching {
-                LlmReviewClient.fetchDeepSeekBalance(apiKey)
+                LlmReviewClient.fetchDeepSeekBalance(baseUrl, apiKey)
             }
             balanceBusy = false
             result.onSuccess { balance ->
@@ -509,30 +524,21 @@ internal fun SettingsScreen(
         }
     }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 132.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        item(key = "settings-header") {
-            Text(
-                text = stringResource(R.string.tab_settings),
-                color = NightInk.text,
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    fontWeight = FontWeight.Light,
-                    letterSpacing = 2.sp,
-                ),
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = stringResource(R.string.settings_kicker),
-                color = NightInk.muted,
-                style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.8.sp),
-            )
+    fun LazyListScope.captureSettings() {
+        item(key = "settings-notification-recovery") {
+            NightbookCard {
+                Text("截图记账提醒", color = NightInk.text)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    listOf("PROMPT" to "每次提示", "SILENT" to "静默收集", "OFF" to "关闭").forEach { (mode, name) ->
+                        FilterChip(screenshotMode == mode, {
+                            prefs.screenshotMode = mode
+                            screenshotMode = mode
+                        }, { Text(name) })
+                    }
+                }
+                TextButton(onClick = { excludedVisible = true }) { Text("最近排除 · 可恢复 48 小时") }
+            }
         }
-
         item(key = "settings-permissions-heading") {
             SectionLabel(
                 title = stringResource(R.string.settings_permissions_title),
@@ -678,127 +684,6 @@ internal fun SettingsScreen(
             }
         }
 
-        item(key = "settings-art-heading") {
-            SectionLabel(
-                title = stringResource(R.string.settings_art_title),
-                subtitle = stringResource(R.string.settings_art_hint),
-            )
-        }
-        item(key = "settings-art") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                NightbookCard {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        NightbookSlotImage(
-                            slot = ImageSlot.AVATAR,
-                            prefs = prefs,
-                            contentDescription = stringResource(R.string.avatar_description),
-                            modifier = Modifier
-                                .size(74.dp)
-                                .clip(CircleShape)
-                                .background(NightInk.midnight),
-                            contentScale = ContentScale.Crop,
-                            revision = imageRevision,
-                        )
-                        Spacer(Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.settings_avatar_title),
-                                color = NightInk.text,
-                                style = MaterialTheme.typography.titleSmall,
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = stringResource(R.string.settings_art_local_only),
-                                color = NightInk.muted,
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                            Row {
-                                TextButton(
-                                    onClick = {
-                                        avatarPicker.launch(
-                                            PickVisualMediaRequest(
-                                                ActivityResultContracts.PickVisualMedia.ImageOnly,
-                                            ),
-                                        )
-                                    },
-                                    contentPadding = PaddingValues(0.dp),
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.settings_replace),
-                                        color = NightInk.rose,
-                                    )
-                                }
-                                Spacer(Modifier.width(10.dp))
-                                TextButton(
-                                    onClick = { resetArt(ImageSlot.AVATAR) },
-                                    contentPadding = PaddingValues(0.dp),
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.settings_reset),
-                                        color = NightInk.muted,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-                NightbookCard {
-                    Column {
-                        NightbookSlotImage(
-                            slot = ImageSlot.BACKGROUND,
-                            prefs = prefs,
-                            contentDescription = stringResource(R.string.settings_background_title),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(104.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(NightInk.midnight),
-                            contentScale = ContentScale.Crop,
-                            revision = imageRevision,
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.settings_background_title),
-                                    color = NightInk.text,
-                                    style = MaterialTheme.typography.titleSmall,
-                                )
-                                Text(
-                                    text = stringResource(R.string.settings_art_local_only),
-                                    color = NightInk.muted,
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
-                            }
-                            TextButton(
-                                onClick = {
-                                    backgroundPicker.launch(
-                                        PickVisualMediaRequest(
-                                            ActivityResultContracts.PickVisualMedia.ImageOnly,
-                                        ),
-                                    )
-                                },
-                                contentPadding = PaddingValues(horizontal = 6.dp),
-                            ) {
-                                Text(stringResource(R.string.settings_replace), color = NightInk.rose)
-                            }
-                            TextButton(
-                                onClick = { resetArt(ImageSlot.BACKGROUND) },
-                                contentPadding = PaddingValues(horizontal = 6.dp),
-                            ) {
-                                Text(stringResource(R.string.settings_reset), color = NightInk.muted)
-                            }
-                        }
-                    }
-                }
-                Text(
-                    text = stringResource(R.string.settings_art_credit),
-                    color = NightInk.muted,
-                    style = MaterialTheme.typography.labelSmall,
-                )
-            }
-        }
-
         item(key = "settings-whitelist-heading") {
             SectionLabel(
                 title = stringResource(R.string.settings_whitelist_title),
@@ -831,6 +716,128 @@ internal fun SettingsScreen(
             }
         }
 
+        item(key = "settings-ai-filter-heading") {
+            SectionLabel(
+                title = stringResource(R.string.settings_ai_filter_title),
+                subtitle = stringResource(R.string.settings_ai_filter_hint),
+            )
+        }
+        item(key = "settings-ai-filter") {
+            val filterTime = prefs.lastMessageFilterAt.takeIf { it > 0L }?.let {
+                Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault())
+                    .format(DateTimeFormatter.ofPattern("M月d日 HH:mm", Locale.SIMPLIFIED_CHINESE))
+            }
+            val lastFilterText = if (filterTime == null) {
+                stringResource(R.string.settings_ai_filter_never)
+            } else {
+                stringResource(
+                    R.string.settings_ai_filter_last,
+                    filterTime,
+                    prefs.lastMessageFilterDeleted,
+                    prefs.lastMessageFilterKept,
+                )
+            }
+            NightbookCard {
+                Text(
+                    text = stringResource(R.string.settings_ai_filter_body),
+                    color = NightInk.muted,
+                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
+                )
+                Spacer(Modifier.height(9.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_ai_filter_toggle),
+                            color = NightInk.text,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_ai_filter_toggle_hint),
+                            color = NightInk.muted,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                    Switch(
+                        checked = aiFilterEnabled,
+                        onCheckedChange = {
+                            aiFilterEnabled = it
+                            prefs.aiMessageFilterEnabled = it
+                            onNotify(
+                                context.getString(
+                                    if (it) R.string.settings_ai_filter_enabled
+                                    else R.string.settings_ai_filter_disabled,
+                                ),
+                            )
+                        },
+                    )
+                }
+                Spacer(Modifier.height(7.dp))
+                Text(
+                    text = stringResource(R.string.settings_ai_filter_rule),
+                    color = NightInk.warning,
+                    style = MaterialTheme.typography.labelSmall.copy(lineHeight = 17.sp),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        enabled = aiFilterEnabled && !aiFilterRunning,
+                        onClick = {
+                            scope.launch {
+                                aiFilterRunning = true
+                                try {
+                                    val result = AiMessageFilter.screenPending(context, maxBatches = 4)
+                                    when {
+                                    result.disabled -> onNotify(
+                                        context.getString(R.string.settings_ai_filter_disabled_hint),
+                                    )
+                                    result.error != null && result.evaluated == 0 -> onNotify(
+                                        context.getString(
+                                            R.string.settings_ai_filter_failed,
+                                            result.error.orEmpty(),
+                                        ),
+                                    )
+                                        else -> onNotify(
+                                            context.getString(
+                                                R.string.settings_ai_filter_done,
+                                                result.evaluated,
+                                                result.deleted,
+                                                result.kept,
+                                            ),
+                                        )
+                                    }
+                                } finally {
+                                    aiFilterRunning = false
+                                }
+                            }
+                        },
+                        contentPadding = PaddingValues(horizontal = 4.dp),
+                    ) {
+                        Text(
+                            text = if (aiFilterRunning) {
+                                stringResource(R.string.settings_ai_filter_running)
+                            } else {
+                                stringResource(R.string.settings_ai_filter_run)
+                            },
+                            color = if (aiFilterEnabled) NightInk.work else NightInk.muted,
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = lastFilterText,
+                        color = NightInk.muted,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
+        }
+    }
+
+    fun LazyListScope.modelSettings() {
         item(key = "settings-ai-heading") {
             SectionLabel(
                 title = stringResource(R.string.settings_ai_title),
@@ -841,7 +848,10 @@ internal fun SettingsScreen(
             NightbookCard {
                 OutlinedTextField(
                     value = baseUrl,
-                    onValueChange = { baseUrl = it },
+                    onValueChange = {
+                        if (baseUrl.trim().trimEnd('/') != it.trim().trimEnd('/')) apiKey = ""
+                        baseUrl = it
+                    },
                     label = { Text(stringResource(R.string.settings_base_url)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -1033,312 +1043,6 @@ internal fun SettingsScreen(
                         Text(stringResource(R.string.settings_model_add))
                     }
                 }
-
-                Spacer(Modifier.height(16.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.settings_review_time),
-                            color = NightInk.text,
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        Text(
-                            text = stringResource(R.string.settings_review_time_hint),
-                            color = NightInk.muted,
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                    }
-                    TextButton(
-                        onClick = {
-                            val parts = reviewTime.split(':')
-                            val hour = parts.getOrNull(0)?.toIntOrNull() ?: 22
-                            val minute = parts.getOrNull(1)?.toIntOrNull() ?: 30
-                            TimePickerDialog(
-                                context,
-                                { _, selectedHour, selectedMinute ->
-                                    val value = String.format(
-                                        Locale.US,
-                                        "%02d:%02d",
-                                        selectedHour,
-                                        selectedMinute,
-                                    )
-                                    reviewTime = value
-                                    prefs.reviewTime = value
-                                    ReviewScheduler.scheduleNext(appContext)
-                                    onNotify(
-                                        context.getString(
-                                            R.string.settings_review_time_saved,
-                                            value,
-                                        ),
-                                    )
-                                },
-                                hour,
-                                minute,
-                                true,
-                            ).show()
-                        },
-                    ) {
-                        Text(
-                            text = reviewTime,
-                            color = NightInk.rose,
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = stringResource(R.string.settings_tomorrow_override),
-                    color = NightInk.text,
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = stringResource(R.string.settings_override_hint),
-                    color = NightInk.muted,
-                    style = MaterialTheme.typography.labelSmall,
-                )
-                Spacer(Modifier.height(7.dp))
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    FilterChip(
-                        selected = tomorrowOverride == TomorrowOverride.AUTO,
-                        onClick = {
-                            tomorrowOverride = TomorrowOverride.AUTO
-                            prefs.tomorrowOverride = TomorrowOverride.AUTO
-                            onNotify(context.getString(R.string.settings_override_saved))
-                        },
-                        label = { Text(stringResource(R.string.settings_override_auto)) },
-                    )
-                    FilterChip(
-                        selected = tomorrowOverride == TomorrowOverride.FORCE_WORKDAY,
-                        onClick = {
-                            tomorrowOverride = TomorrowOverride.FORCE_WORKDAY
-                            prefs.tomorrowOverride = TomorrowOverride.FORCE_WORKDAY
-                            onNotify(context.getString(R.string.settings_override_saved))
-                        },
-                        label = { Text(stringResource(R.string.settings_override_workday)) },
-                    )
-                    FilterChip(
-                        selected = tomorrowOverride == TomorrowOverride.FORCE_RESTDAY,
-                        onClick = {
-                            tomorrowOverride = TomorrowOverride.FORCE_RESTDAY
-                            prefs.tomorrowOverride = TomorrowOverride.FORCE_RESTDAY
-                            onNotify(context.getString(R.string.settings_override_saved))
-                        },
-                        label = { Text(stringResource(R.string.settings_override_restday)) },
-                    )
-                }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = stringResource(
-                        R.string.settings_tomorrow_result,
-                        tomorrow.format(DateTimeFormatter.ofPattern("M月d日", Locale.SIMPLIFIED_CHINESE)),
-                        if (tomorrowWorkday) {
-                            stringResource(R.string.settings_workday)
-                        } else {
-                            stringResource(R.string.settings_restday)
-                        },
-                    ),
-                    color = if (tomorrowWorkday) NightInk.work else NightInk.life,
-                    style = MaterialTheme.typography.labelMedium,
-                )
-            }
-        }
-
-        item(key = "settings-auto-summary-heading") {
-            SectionLabel(
-                title = stringResource(R.string.settings_auto_summary_title),
-                subtitle = stringResource(R.string.settings_auto_summary_hint),
-            )
-        }
-        item(key = "settings-auto-summary") {
-            val nextTrigger = SummaryScheduler.nextTriggerAt(autoSummaryMode)
-            val formatter = DateTimeFormatter.ofPattern("M月d日 HH:mm", Locale.SIMPLIFIED_CHINESE)
-            val nextText = nextTrigger?.let {
-                Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(formatter)
-            } ?: stringResource(R.string.settings_auto_summary_off)
-            val lastText = prefs.lastAutoSummaryMillis.takeIf { it > 0L }?.let {
-                Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(formatter)
-            } ?: stringResource(R.string.settings_auto_summary_never)
-            NightbookCard {
-                Text(
-                    text = stringResource(R.string.settings_auto_summary_body),
-                    color = NightInk.muted,
-                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
-                )
-                Spacer(Modifier.height(9.dp))
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                ) {
-                    FilterChip(
-                        selected = autoSummaryMode == AutoSummaryMode.OFF,
-                        onClick = {
-                            autoSummaryMode = AutoSummaryMode.OFF
-                            prefs.autoSummaryMode = AutoSummaryMode.OFF
-                            SummaryScheduler.scheduleNext(appContext)
-                            onNotify(context.getString(R.string.settings_auto_summary_mode_saved))
-                        },
-                        label = { Text(stringResource(R.string.settings_auto_summary_off)) },
-                    )
-                    FilterChip(
-                        selected = autoSummaryMode == AutoSummaryMode.FIXED_TIMES,
-                        onClick = {
-                            autoSummaryMode = AutoSummaryMode.FIXED_TIMES
-                            prefs.autoSummaryMode = AutoSummaryMode.FIXED_TIMES
-                            SummaryScheduler.scheduleNext(appContext)
-                            onNotify(context.getString(R.string.settings_auto_summary_mode_saved))
-                        },
-                        label = { Text(stringResource(R.string.settings_auto_summary_fixed)) },
-                    )
-                    FilterChip(
-                        selected = autoSummaryMode == AutoSummaryMode.EVERY_2H,
-                        onClick = {
-                            autoSummaryMode = AutoSummaryMode.EVERY_2H
-                            prefs.autoSummaryMode = AutoSummaryMode.EVERY_2H
-                            SummaryScheduler.scheduleNext(appContext)
-                            onNotify(context.getString(R.string.settings_auto_summary_mode_saved))
-                        },
-                        label = { Text(stringResource(R.string.settings_auto_summary_every2h)) },
-                    )
-                }
-                Spacer(Modifier.height(7.dp))
-                Text(
-                    text = stringResource(R.string.settings_auto_summary_next, nextText),
-                    color = NightInk.work,
-                    style = MaterialTheme.typography.labelMedium,
-                )
-                Text(
-                    text = stringResource(R.string.settings_auto_summary_last, lastText),
-                    color = NightInk.muted,
-                    style = MaterialTheme.typography.labelSmall,
-                )
-            }
-        }
-
-        item(key = "settings-ai-filter-heading") {
-            SectionLabel(
-                title = stringResource(R.string.settings_ai_filter_title),
-                subtitle = stringResource(R.string.settings_ai_filter_hint),
-            )
-        }
-        item(key = "settings-ai-filter") {
-            val filterTime = prefs.lastMessageFilterAt.takeIf { it > 0L }?.let {
-                Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault())
-                    .format(DateTimeFormatter.ofPattern("M月d日 HH:mm", Locale.SIMPLIFIED_CHINESE))
-            }
-            val lastFilterText = if (filterTime == null) {
-                stringResource(R.string.settings_ai_filter_never)
-            } else {
-                stringResource(
-                    R.string.settings_ai_filter_last,
-                    filterTime,
-                    prefs.lastMessageFilterDeleted,
-                    prefs.lastMessageFilterKept,
-                )
-            }
-            NightbookCard {
-                Text(
-                    text = stringResource(R.string.settings_ai_filter_body),
-                    color = NightInk.muted,
-                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
-                )
-                Spacer(Modifier.height(9.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.settings_ai_filter_toggle),
-                            color = NightInk.text,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        Text(
-                            text = stringResource(R.string.settings_ai_filter_toggle_hint),
-                            color = NightInk.muted,
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                    }
-                    Switch(
-                        checked = aiFilterEnabled,
-                        onCheckedChange = {
-                            aiFilterEnabled = it
-                            prefs.aiMessageFilterEnabled = it
-                            onNotify(
-                                context.getString(
-                                    if (it) R.string.settings_ai_filter_enabled
-                                    else R.string.settings_ai_filter_disabled,
-                                ),
-                            )
-                        },
-                    )
-                }
-                Spacer(Modifier.height(7.dp))
-                Text(
-                    text = stringResource(R.string.settings_ai_filter_rule),
-                    color = NightInk.warning,
-                    style = MaterialTheme.typography.labelSmall.copy(lineHeight = 17.sp),
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(
-                        enabled = aiFilterEnabled && !aiFilterRunning,
-                        onClick = {
-                            scope.launch {
-                                aiFilterRunning = true
-                                try {
-                                    val result = AiMessageFilter.screenPending(context, maxBatches = 4)
-                                    when {
-                                    result.disabled -> onNotify(
-                                        context.getString(R.string.settings_ai_filter_disabled_hint),
-                                    )
-                                    result.error != null && result.evaluated == 0 -> onNotify(
-                                        context.getString(
-                                            R.string.settings_ai_filter_failed,
-                                            result.error.orEmpty(),
-                                        ),
-                                    )
-                                        else -> onNotify(
-                                            context.getString(
-                                                R.string.settings_ai_filter_done,
-                                                result.evaluated,
-                                                result.deleted,
-                                                result.kept,
-                                            ),
-                                        )
-                                    }
-                                } finally {
-                                    aiFilterRunning = false
-                                }
-                            }
-                        },
-                        contentPadding = PaddingValues(horizontal = 4.dp),
-                    ) {
-                        Text(
-                            text = if (aiFilterRunning) {
-                                stringResource(R.string.settings_ai_filter_running)
-                            } else {
-                                stringResource(R.string.settings_ai_filter_run)
-                            },
-                            color = if (aiFilterEnabled) NightInk.work else NightInk.muted,
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = lastFilterText,
-                        color = NightInk.muted,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
             }
         }
 
@@ -1449,6 +1153,207 @@ internal fun SettingsScreen(
                 }
             }
         }
+    }
+
+    fun LazyListScope.reviewSettings() {
+        item(key = "settings-workday") {
+            NightbookCard {
+                Text(text = "内置节假日表覆盖 ${HolidayCalendar.coverage}，其他年份按周一至周五判断。", color = NightInk.muted)
+                Text(
+                    text = stringResource(R.string.settings_tomorrow_override),
+                    color = NightInk.text,
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = stringResource(R.string.settings_override_hint),
+                    color = NightInk.muted,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                Spacer(Modifier.height(7.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = tomorrowOverride == TomorrowOverride.AUTO,
+                        onClick = {
+                            tomorrowOverride = TomorrowOverride.AUTO
+                            prefs.tomorrowOverride = TomorrowOverride.AUTO
+                            onNotify(context.getString(R.string.settings_override_saved))
+                        },
+                        label = { Text(stringResource(R.string.settings_override_auto)) },
+                    )
+                    FilterChip(
+                        selected = tomorrowOverride == TomorrowOverride.FORCE_WORKDAY,
+                        onClick = {
+                            tomorrowOverride = TomorrowOverride.FORCE_WORKDAY
+                            prefs.tomorrowOverride = TomorrowOverride.FORCE_WORKDAY
+                            onNotify(context.getString(R.string.settings_override_saved))
+                        },
+                        label = { Text(stringResource(R.string.settings_override_workday)) },
+                    )
+                    FilterChip(
+                        selected = tomorrowOverride == TomorrowOverride.FORCE_RESTDAY,
+                        onClick = {
+                            tomorrowOverride = TomorrowOverride.FORCE_RESTDAY
+                            prefs.tomorrowOverride = TomorrowOverride.FORCE_RESTDAY
+                            onNotify(context.getString(R.string.settings_override_saved))
+                        },
+                        label = { Text(stringResource(R.string.settings_override_restday)) },
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = stringResource(
+                        R.string.settings_tomorrow_result,
+                        tomorrow.format(DateTimeFormatter.ofPattern("M月d日", Locale.SIMPLIFIED_CHINESE)),
+                        if (tomorrowWorkday) {
+                            stringResource(R.string.settings_workday)
+                        } else {
+                            stringResource(R.string.settings_restday)
+                        },
+                    ),
+                    color = if (tomorrowWorkday) NightInk.work else NightInk.life,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+        }
+
+        item(key = "settings-auto-summary") {
+            SummaryPlanEditor(plan, prefs.lastAutoSummaryMillis, onSave = {
+                prefs.summaryPlan = it
+                plan = it
+                SummaryScheduler.scheduleNext(appContext)
+                onNotify("已保存总结计划")
+            }, onCatchUp = {
+                com.nazuna.nightbook.service.NightWatchService.startAutoSummary(appContext)
+                onNotify("正在处理到期窗口")
+            })
+        }
+    }
+
+    fun LazyListScope.appearanceSettings() {
+        item(key = "settings-art-heading") {
+            SectionLabel(
+                title = stringResource(R.string.settings_art_title),
+                subtitle = stringResource(R.string.settings_art_hint),
+            )
+        }
+        item(key = "settings-art") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                NightbookCard {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        NightbookSlotImage(
+                            slot = ImageSlot.AVATAR,
+                            prefs = prefs,
+                            contentDescription = stringResource(R.string.avatar_description),
+                            modifier = Modifier
+                                .size(74.dp)
+                                .clip(CircleShape)
+                                .background(NightInk.midnight),
+                            contentScale = ContentScale.Crop,
+                            revision = imageRevision,
+                        )
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.settings_avatar_title),
+                                color = NightInk.text,
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = stringResource(R.string.settings_art_local_only),
+                                color = NightInk.muted,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                            Row {
+                                TextButton(
+                                    onClick = {
+                                        avatarPicker.launch(
+                                            PickVisualMediaRequest(
+                                                ActivityResultContracts.PickVisualMedia.ImageOnly,
+                                            ),
+                                        )
+                                    },
+                                    contentPadding = PaddingValues(0.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.settings_replace),
+                                        color = NightInk.rose,
+                                    )
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                TextButton(
+                                    onClick = { resetArt(ImageSlot.AVATAR) },
+                                    contentPadding = PaddingValues(0.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.settings_reset),
+                                        color = NightInk.muted,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                NightbookCard {
+                    Column {
+                        NightbookSlotImage(
+                            slot = ImageSlot.BACKGROUND,
+                            prefs = prefs,
+                            contentDescription = stringResource(R.string.settings_background_title),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(104.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(NightInk.midnight),
+                            contentScale = ContentScale.Crop,
+                            revision = imageRevision,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.settings_background_title),
+                                    color = NightInk.text,
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_art_local_only),
+                                    color = NightInk.muted,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    backgroundPicker.launch(
+                                        PickVisualMediaRequest(
+                                            ActivityResultContracts.PickVisualMedia.ImageOnly,
+                                        ),
+                                    )
+                                },
+                                contentPadding = PaddingValues(horizontal = 6.dp),
+                            ) {
+                                Text(stringResource(R.string.settings_replace), color = NightInk.rose)
+                            }
+                            TextButton(
+                                onClick = { resetArt(ImageSlot.BACKGROUND) },
+                                contentPadding = PaddingValues(horizontal = 6.dp),
+                            ) {
+                                Text(stringResource(R.string.settings_reset), color = NightInk.muted)
+                            }
+                        }
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.settings_art_credit),
+                    color = NightInk.muted,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        }
 
         item(key = "settings-persona-kernel") {
             NightbookCard {
@@ -1517,7 +1422,9 @@ internal fun SettingsScreen(
                 }
             }
         }
+    }
 
+    fun LazyListScope.dataSettings() {
         item(key = "settings-cleanup-heading") {
             SectionLabel(
                 title = stringResource(R.string.settings_cleanup_title),
@@ -1629,6 +1536,57 @@ internal fun SettingsScreen(
                     ) {
                         Text(stringResource(R.string.settings_restore))
                     }
+                }
+            }
+        }
+    }
+
+    val focusManager = LocalFocusManager.current
+    var page by rememberSaveable { mutableStateOf(SettingsPage.CAPTURE) }
+    if (excludedVisible) ExcludedNotificationsDialog(dao, onDismiss = { excludedVisible = false })
+    val pageStates = rememberSaveableStateHolder()
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Text(
+            text = stringResource(R.string.tab_settings),
+            modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 8.dp),
+            color = NightInk.text,
+            style = MaterialTheme.typography.headlineMedium.copy(
+                fontWeight = FontWeight.Light,
+                letterSpacing = 2.sp,
+            ),
+        )
+        TabRow(
+            selectedTabIndex = page.ordinal,
+            containerColor = NightInk.midnight,
+            contentColor = NightInk.rose,
+        ) {
+            SettingsPage.entries.forEach { tab ->
+                Tab(
+                    selected = tab == page,
+                    onClick = {
+                        if (tab != page) {
+                            focusManager.clearFocus(force = true)
+                            page = tab
+                        }
+                    },
+                    selectedContentColor = NightInk.rose,
+                    unselectedContentColor = NightInk.muted,
+                    text = { Text(stringResource(tab.label), maxLines = 1) },
+                )
+            }
+        }
+        pageStates.SaveableStateProvider(page.name) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 132.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                when (page) {
+                    SettingsPage.CAPTURE -> captureSettings()
+                    SettingsPage.MODELS -> modelSettings()
+                    SettingsPage.REVIEWS -> reviewSettings()
+                    SettingsPage.APPEARANCE -> appearanceSettings()
+                    SettingsPage.DATA -> dataSettings()
                 }
             }
         }

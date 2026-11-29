@@ -16,8 +16,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ChatMessageEntity::class,
         MonthlyStatsEntity::class,
         PhasedReviewEntity::class,
+        SummaryWindowEntity::class,
+        ScreenshotEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class NightbookDatabase : RoomDatabase() {
@@ -93,6 +95,42 @@ abstract class NightbookDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE notif_logs ADD COLUMN sourceKey TEXT")
+                db.execSQL("ALTER TABLE notif_logs ADD COLUMN excludedUntil INTEGER")
+                db.execSQL("ALTER TABLE notif_logs ADD COLUMN assessment TEXT")
+                db.execSQL("ALTER TABLE notif_logs ADD COLUMN retryAt INTEGER")
+                db.execSQL("CREATE UNIQUE INDEX index_notif_logs_sourceKey ON notif_logs(sourceKey)")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN note TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN purpose TEXT NOT NULL DEFAULT 'PERSONAL'")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN personalCents INTEGER")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN settlesId INTEGER")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN sourceKey TEXT")
+                db.execSQL("CREATE UNIQUE INDEX index_transactions_sourceKey ON transactions(sourceKey)")
+                db.execSQL("CREATE INDEX index_transactions_settlesId ON transactions(settlesId)")
+                db.execSQL("ALTER TABLE todos ADD COLUMN completedAt INTEGER")
+                db.execSQL("ALTER TABLE todos ADD COLUMN parentId INTEGER")
+                db.execSQL("ALTER TABLE todos ADD COLUMN transactionId INTEGER")
+                db.execSQL("CREATE INDEX index_todos_parentId ON todos(parentId)")
+                db.execSQL("CREATE INDEX index_todos_transactionId ON todos(transactionId)")
+                db.execSQL("ALTER TABLE daily_reviews ADD COLUMN coverageStart INTEGER")
+                db.execSQL("ALTER TABLE daily_reviews ADD COLUMN coverageEnd INTEGER")
+                db.execSQL("ALTER TABLE daily_reviews ADD COLUMN sources TEXT")
+                db.execSQL("ALTER TABLE phased_reviews ADD COLUMN sources TEXT")
+                db.execSQL(
+                    "CREATE TABLE summary_windows (id TEXT NOT NULL PRIMARY KEY, reportDate TEXT NOT NULL, " +
+                        "kind TEXT NOT NULL, startMillis INTEGER NOT NULL, endMillis INTEGER NOT NULL, " +
+                        "state TEXT NOT NULL, reviewId INTEGER)",
+                )
+                db.execSQL("CREATE INDEX index_summary_windows_endMillis ON summary_windows(endMillis)")
+                db.execSQL(
+                    "CREATE TABLE screenshot_inbox (uri TEXT NOT NULL PRIMARY KEY, capturedAt INTEGER NOT NULL, " +
+                        "state TEXT NOT NULL DEFAULT 'PENDING')",
+                )
+            }
+        }
+
         @Volatile
         private var instance: NightbookDatabase? = null
 
@@ -103,7 +141,7 @@ abstract class NightbookDatabase : RoomDatabase() {
                     NightbookDatabase::class.java,
                     DATABASE_NAME,
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { instance = it }
             }

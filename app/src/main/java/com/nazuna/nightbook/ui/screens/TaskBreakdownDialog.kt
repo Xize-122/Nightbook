@@ -129,7 +129,8 @@ internal fun TaskBreakdownDialog(
         scope.launch {
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
-                    dao.insertTodos(
+                    dao.saveTaskSteps(
+                        todo.id,
                         chosen.map { step ->
                             TodoEntity(
                                 title = step.title.take(120),

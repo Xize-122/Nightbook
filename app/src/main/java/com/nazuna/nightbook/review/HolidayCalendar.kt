@@ -16,6 +16,7 @@ import java.time.LocalDate
  * inside those years that are not listed, fall back to Monday–Friday.
  */
 object HolidayCalendar {
+    val coverage = "2026–2027 年"
     private val SUPPORTED_YEARS = 2026..2027
 
     /** Every day in an official holiday break, including weekend days inside that break. */

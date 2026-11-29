@@ -86,6 +86,7 @@ object BiweeklyManager {
                 context = app,
                 startMillis = 0L,
                 endMillisExclusive = cutoff,
+                preserveRecoverableNotifications = true,
                 includeNotifLogs = true,
                 includeDailyReviews = true,
                 includeChatMessages = true,
@@ -140,12 +141,15 @@ object BiweeklyManager {
         includeNotifLogs: Boolean = true,
         includeDailyReviews: Boolean = true,
         includeChatMessages: Boolean = true,
+        preserveRecoverableNotifications: Boolean = false,
     ): CleanupCounts = withContext(Dispatchers.IO) {
         if (endMillisExclusive <= startMillis) return@withContext CleanupCounts()
         val dao = NightbookDatabase.get(context.applicationContext).dao()
         CleanupCounts(
             notificationLogs = if (includeNotifLogs) {
-                dao.deleteNotifLogsInRange(startMillis, endMillisExclusive)
+                if (preserveRecoverableNotifications) {
+                    dao.deleteRetainedNotifLogsInRange(startMillis, endMillisExclusive, System.currentTimeMillis())
+                } else dao.deleteNotifLogsInRange(startMillis, endMillisExclusive)
             } else {
                 0
             },

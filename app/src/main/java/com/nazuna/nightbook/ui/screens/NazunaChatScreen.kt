@@ -261,6 +261,7 @@ internal fun NazunaChatScreen(
                     withContext(Dispatchers.IO) { dao.insertChatMessage(assistant) }
                 }.getOrNull()
                 messages = messages + assistant.copy(id = assistantId ?: 0L)
+                if (assistantId == null) onNotify("回复尚未保存，点击回复下方的重试。")
             }.onFailure { error ->
                 onNotify(
                     error.message?.takeIf { it.isNotBlank() }
@@ -411,7 +412,17 @@ internal fun NazunaChatScreen(
                             }
                         }
                     }
-                    items(messages, key = { "chat-${it.id}-${it.timestamp}" }) { message ->
+                    items(messages, key = { "chat-${it.timestamp}-${it.role}-${it.id}" }) { message ->
+                        if (message.id == 0L && message.role == "assistant") {
+                            TextButton(onClick = {
+                                scope.launch {
+                                    runCatching { dao.insertChatMessage(message) }.onSuccess { id ->
+                                        messages = messages.map { if (it === message) message.copy(id = id) else it }
+                                        onNotify("回复已保存")
+                                    }.onFailure { onNotify("保存失败，请重试。") }
+                                }
+                            }) { Text("回复尚未保存 · 重试") }
+                        }
                         ChatBubble(
                             message = message,
                             extracting = extractingId == message.id,

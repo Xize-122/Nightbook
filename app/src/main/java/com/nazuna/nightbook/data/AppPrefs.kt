@@ -11,12 +11,15 @@ import android.os.Build
 import android.provider.Telephony
 import android.system.Os
 import com.nazuna.nightbook.R
+import com.nazuna.nightbook.review.SummaryPlan
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.DayOfWeek
 import java.time.YearMonth
 
 /** Per-day counters displayed by the quiet watch notification. */
@@ -61,16 +64,24 @@ class AppPrefs(context: Context) {
         }
     }
 
-    var apiBaseUrl: String
-        get() = nonBlank(KEY_API_BASE_URL, DEFAULT_API_BASE_URL)
-        set(value) {
-            val normalized = value.trim().trimEnd('/').ifBlank { DEFAULT_API_BASE_URL }
-            store.edit().putString(KEY_API_BASE_URL, normalized).apply()
-        }
+    data class ModelConnection(val baseUrl: String, val key: String)
 
-    var apiKey: String
-        get() = store.getString(KEY_API_KEY, null).orEmpty()
-        set(value) = store.edit().putString(KEY_API_KEY, value.trim()).apply()
+    fun modelConnection(): ModelConnection {
+        val values = store.all
+        val baseUrl = (values[KEY_API_BASE_URL] as? String).orEmpty().ifBlank { DEFAULT_API_BASE_URL }
+        val bound = values["apiKeyEndpoint"] as? String
+        val key = if (bound == null || bound == baseUrl) (values[KEY_API_KEY] as? String).orEmpty() else ""
+        return ModelConnection(baseUrl, key)
+    }
+
+    val apiBaseUrl: String get() = modelConnection().baseUrl
+    val apiKey: String get() = modelConnection().key
+
+    fun saveModelConnection(baseUrl: String, key: String) {
+        val normalized = baseUrl.trim().trimEnd('/').ifBlank { DEFAULT_API_BASE_URL }
+        store.edit().putString(KEY_API_BASE_URL, normalized).putString(KEY_API_KEY, key.trim())
+            .putString("apiKeyEndpoint", normalized).apply()
+    }
 
     /**
      * The model pool is stored as a JSON array. The old single-string modelName key is only
@@ -173,6 +184,68 @@ class AppPrefs(context: Context) {
     var lastAutoSummaryMillis: Long
         get() = store.getLong(KEY_LAST_AUTO_SUMMARY, 0L)
         set(value) = store.edit().putLong(KEY_LAST_AUTO_SUMMARY, value).apply()
+
+    var summaryPlan: SummaryPlan
+        get() {
+            store.getString("summaryPlan", null)?.let { return decodeSummaryPlan(it) }
+            val upgraded = runCatching {
+                val info = app.packageManager.getPackageInfo(app.packageName, 0)
+                info.lastUpdateTime > info.firstInstallTime
+            }.getOrDefault(false)
+            val legacy = upgraded || store.contains(KEY_AUTO_SUMMARY_MODE) || store.contains(KEY_REVIEW_TIME)
+            val plan = if (!legacy) SummaryPlan() else SummaryPlan(
+                stages = autoSummaryMode != AutoSummaryMode.OFF,
+                fixed = if (autoSummaryMode == AutoSummaryMode.EVERY_2H) emptySet()
+                    else setOf(LocalTime.NOON, LocalTime.of(18, 0)),
+                intervalHours = if (autoSummaryMode == AutoSummaryMode.EVERY_2H) 2 else 0,
+                dailyAt = LocalTime.parse(reviewTime),
+            )
+            summaryPlan = plan
+            return plan
+        }
+        set(plan) {
+            store.edit().putString("summaryPlan", encodeSummaryPlan(plan))
+                .putLong("summaryCursor", System.currentTimeMillis())
+                .apply()
+        }
+
+    var summaryCursor: Long
+        get() = store.getLong("summaryCursor", 0)
+        set(value) = store.edit().putLong("summaryCursor", value).apply()
+
+    var summaryRetry: Long
+        get() = store.getLong("summaryRetry", 0)
+        set(value) = store.edit().putLong("summaryRetry", value).apply()
+
+    var screenshotMode: String
+        get() = store.getString("screenshotMode", "PROMPT") ?: "PROMPT"
+        set(value) = store.edit().putString("screenshotMode", value).apply()
+
+    fun exportSummaryPlan(): String = encodeSummaryPlan(summaryPlan)
+
+    private fun encodeSummaryPlan(plan: SummaryPlan): String = JSONObject()
+        .put("stages", plan.stages).put("daily", plan.daily)
+        .put("fixed", JSONArray(plan.fixed.sorted().map { it.toString() }))
+        .put("interval", plan.intervalHours)
+        .put("days", JSONArray(plan.days.map { it.name }.sorted()))
+        .put("from", plan.from.toString()).put("until", plan.until.toString())
+        .put("dailyAt", plan.dailyAt.toString()).toString()
+
+    fun decodeSummaryPlan(text: String): SummaryPlan {
+        val json = JSONObject(text)
+        fun items(name: String): List<String> = json.getJSONArray(name).let { array ->
+            (0 until array.length()).map(array::getString)
+        }
+        return SummaryPlan(
+            stages = json.getBoolean("stages"), daily = json.getBoolean("daily"),
+            fixed = items("fixed").map(LocalTime::parse).toSet(),
+            intervalHours = json.getInt("interval").also { require(it in 0..24) },
+            days = items("days").map(DayOfWeek::valueOf).toSet(),
+            from = LocalTime.parse(json.getString("from")),
+            until = LocalTime.parse(json.getString("until")),
+            dailyAt = LocalTime.parse(json.getString("dailyAt")),
+        )
+    }
 
     var listenerServiceCreatedAt: Long
         get() = store.getLong(KEY_LISTENER_CREATED, 0L)

@@ -26,11 +26,12 @@ data class PhoneStats(
     val unlockCount: Int = 0,
     val lateNightMinutes: Int = 0,
     val todayScreenMinutes: Int = 0,
+    val available: Boolean = false,
 )
 
 /**
- * One-shot, zero-polling usage snapshot for the rolling past 24 hours.
- * Call [collect] only when a review is due; it never schedules itself.
+ * Reads usage events inside the requested half-open window. Nearby historical events establish the
+ * state at the left boundary without adding usage outside the window.
  */
 object PhoneStatsCollector {
     private const val DAY_MILLIS = 24L * 60L * 60L * 1000L
@@ -39,34 +40,31 @@ object PhoneStatsCollector {
 
     private val clockFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
-    suspend fun collect(context: Context): PhoneStats = withContext(Dispatchers.IO) {
-        collectBlocking(context.applicationContext)
+    suspend fun collect(
+        context: Context,
+        start: Long = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli(),
+        end: Long = System.currentTimeMillis(),
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): PhoneStats = withContext(Dispatchers.IO) {
+        collectBlocking(context.applicationContext, start, end, zone)
     }
 
-    private fun collectBlocking(context: Context): PhoneStats {
-        val now = System.currentTimeMillis()
-        val start = now - DAY_MILLIS
+    private fun collectBlocking(context: Context, start: Long, now: Long, zone: ZoneId): PhoneStats {
         return try {
             if (!hasUsageAccess(context)) return PhoneStats()
             val manager = context.getSystemService(UsageStatsManager::class.java)
                 ?: return PhoneStats()
-            val zone = ZoneId.systemDefault()
 
-            val appSnapshot = runCatching {
-                readAppUsage(context, manager, start, now)
-            }.getOrDefault(AppSnapshot())
-
-            val eventSnapshot = runCatching {
-                readTimeline(manager, start, now, zone)
-            }.getOrDefault(EventSnapshot())
-
+            val events = manager.queryEvents(start - DAY_MILLIS, now) ?: return PhoneStats()
+            val timeline = readTimeline(context, events, start, now, zone)
             PhoneStats(
-                screenMinutes = appSnapshot.totalMinutes,
-                topApps = appSnapshot.topApps,
-                firstWakeTime = eventSnapshot.firstWakeTime,
-                unlockCount = eventSnapshot.unlockCount,
-                lateNightMinutes = eventSnapshot.lateNightMinutes,
-                todayScreenMinutes = eventSnapshot.todayScreenMinutes,
+                screenMinutes = timeline.todayScreenMinutes,
+                topApps = timeline.topApps,
+                firstWakeTime = timeline.firstWakeTime,
+                unlockCount = timeline.unlockCount,
+                lateNightMinutes = timeline.lateNightMinutes,
+                todayScreenMinutes = timeline.todayScreenMinutes,
+                available = timeline.available,
             )
         } catch (_: Exception) {
             PhoneStats()
@@ -96,63 +94,32 @@ object PhoneStatsCollector {
         }
     }
 
-    private fun readAppUsage(
-        context: Context,
-        manager: UsageStatsManager,
-        start: Long,
-        end: Long,
-    ): AppSnapshot {
-        val totals = HashMap<String, Long>()
-        val rows = manager.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, end)
-            ?: emptyList()
-        for (row in rows) {
-            val packageName = row.packageName
-            if (packageName.isNullOrBlank()) continue
-            val millis = row.totalTimeInForeground.coerceIn(0L, DAY_MILLIS)
-            if (millis <= 0L) continue
-            totals[packageName] = (totals[packageName] ?: 0L).plus(millis).coerceAtMost(DAY_MILLIS)
-        }
-
-        val totalMinutes = minutes(totals.values.sum()).coerceAtMost(24 * 60)
-        val topApps = totals.entries
-            .sortedWith(compareByDescending<Map.Entry<String, Long>> { it.value }.thenBy { it.key })
-            .take(TOP_APP_LIMIT)
-            .map { (packageName, millis) ->
-                AppUsage(
-                    packageName = packageName,
-                    appName = appLabel(context, packageName),
-                    minutes = minutes(millis).coerceAtLeast(1),
-                )
-            }
-        return AppSnapshot(totalMinutes, topApps)
-    }
-
     private fun readTimeline(
-        manager: UsageStatsManager,
-        start: Long,
-        end: Long,
-        zone: ZoneId,
+        context: Context, events: UsageEvents, start: Long, end: Long, zone: ZoneId,
     ): EventSnapshot {
-        val events = manager.queryEvents(start, end) ?: return EventSnapshot()
         val event = UsageEvents.Event()
-
+        val appMillis = mutableMapOf<String, Long>()
+        var foreground: String? = null
+        var foregroundAt = start
         var unlockCount = 0
         var lastUnlockSignal = Long.MIN_VALUE
         var firstWakeAt: Long? = null
         var screenOnAt: Long? = null
         var lateNightMillis = 0L
-        var todayScreenMillis = 0L
+        var screenMillis = 0L
+        var activitySeen = false
 
-        val midnight = LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli()
-        val todayEnd = end
+        fun closeApp(at: Long) {
+            val name = foreground ?: return
+            if (at > foregroundAt) appMillis[name] = (appMillis[name] ?: 0L) + at - foregroundAt
+            foreground = null
+        }
 
         fun closeScreen(at: Long) {
             val opened = screenOnAt ?: return
             if (at > opened) {
                 lateNightMillis += overlapWithLateNight(opened, at, zone)
-                val todayStart = maxOf(opened, midnight)
-                val visibleEnd = minOf(at, todayEnd)
-                if (visibleEnd > todayStart) todayScreenMillis += visibleEnd - todayStart
+                screenMillis += at - opened
             }
             screenOnAt = null
         }
@@ -160,39 +127,35 @@ object PhoneStatsCollector {
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
             val timestamp = event.timeStamp
-            if (timestamp !in start..end) continue
-
+            if (timestamp >= end) break
+            val clipped = maxOf(start, timestamp)
+            if (timestamp >= start) activitySeen = true
             when (event.eventType) {
                 UsageEvents.Event.SCREEN_INTERACTIVE -> {
-                    if (screenOnAt == null) screenOnAt = timestamp
-                    if (timestamp >= midnight) {
-                        firstWakeAt = minOf(firstWakeAt ?: timestamp, timestamp)
-                    }
-                    if (lastUnlockSignal == Long.MIN_VALUE ||
-                        timestamp - lastUnlockSignal > UNLOCK_COALESCE_MILLIS
-                    ) {
-                        unlockCount++
-                        lastUnlockSignal = timestamp
-                    }
+                    if (screenOnAt == null) screenOnAt = clipped
+                    if (timestamp >= start && firstWakeAt == null) firstWakeAt = timestamp
                 }
-
                 UsageEvents.Event.SCREEN_NON_INTERACTIVE -> {
-                    closeScreen(timestamp)
+                    closeApp(clipped)
+                    closeScreen(clipped)
                 }
-
                 UsageEvents.Event.KEYGUARD_HIDDEN -> {
-                    if (timestamp >= midnight) {
-                        firstWakeAt = minOf(firstWakeAt ?: timestamp, timestamp)
-                    }
-                    if (lastUnlockSignal == Long.MIN_VALUE ||
-                        timestamp - lastUnlockSignal > UNLOCK_COALESCE_MILLIS
+                    if (timestamp >= start && (lastUnlockSignal == Long.MIN_VALUE ||
+                            timestamp - lastUnlockSignal > UNLOCK_COALESCE_MILLIS)
                     ) {
                         unlockCount++
                         lastUnlockSignal = timestamp
                     }
                 }
+                UsageEvents.Event.MOVE_TO_FOREGROUND -> {
+                    closeApp(clipped)
+                    foreground = event.packageName
+                    foregroundAt = clipped
+                }
+                UsageEvents.Event.MOVE_TO_BACKGROUND -> if (event.packageName == foreground) closeApp(clipped)
             }
         }
+        closeApp(end)
         closeScreen(end)
 
         val firstWakeTime = firstWakeAt?.let {
@@ -203,7 +166,10 @@ object PhoneStatsCollector {
             firstWakeTime = firstWakeTime,
             unlockCount = unlockCount,
             lateNightMinutes = minutes(lateNightMillis).coerceAtLeast(0),
-            todayScreenMinutes = minutes(todayScreenMillis).coerceAtLeast(0),
+            todayScreenMinutes = minutes(screenMillis),
+            topApps = appMillis.entries.sortedByDescending { it.value }.take(TOP_APP_LIMIT)
+                .map { (name, duration) -> AppUsage(name, appLabel(context, name), minutes(duration)) },
+            available = activitySeen || screenMillis > 0 || appMillis.isNotEmpty(),
         )
     }
 
@@ -234,15 +200,12 @@ object PhoneStatsCollector {
         packageName
     }
 
-    private data class AppSnapshot(
-        val totalMinutes: Int = 0,
-        val topApps: List<AppUsage> = emptyList(),
-    )
-
     private data class EventSnapshot(
         val firstWakeTime: String = "--:--",
         val unlockCount: Int = 0,
         val lateNightMinutes: Int = 0,
         val todayScreenMinutes: Int = 0,
+        val topApps: List<AppUsage> = emptyList(),
+        val available: Boolean = false,
     )
 }

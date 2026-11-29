@@ -1,6 +1,8 @@
 package com.nazuna.nightbook.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +23,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.MaterialTheme
@@ -52,6 +56,9 @@ import com.nazuna.nightbook.R
 import com.nazuna.nightbook.data.DailyReviewEntity
 import com.nazuna.nightbook.data.MonthlyStatsEntity
 import com.nazuna.nightbook.data.NightbookDatabase
+import com.nazuna.nightbook.data.Ledger
+import com.nazuna.nightbook.data.TodoEntity
+import com.nazuna.nightbook.ui.rememberLocalClock
 import com.nazuna.nightbook.data.PhasedReviewEntity
 import com.nazuna.nightbook.data.TableFileParser
 import com.nazuna.nightbook.data.TransactionEntity
@@ -73,6 +80,7 @@ import java.util.Locale
 
 private const val RECORD_TAB_BILLS = 0
 private const val RECORD_TAB_REVIEWS = 1
+private const val RECORD_TAB_TIMELINE = 2
 
 @Composable
 internal fun RecordsScreen(
@@ -80,11 +88,14 @@ internal fun RecordsScreen(
     reviewTabRequestToken: Int = 0,
     onReviewTabRequestHandled: () -> Unit = {},
     onOpenPhaseReview: () -> Unit = {},
+    onOpenScreenshot: (android.net.Uri) -> Unit = {},
 ) {
     val context = LocalContext.current
     val dao = remember(context) { NightbookDatabase.get(context.applicationContext).dao() }
     val scope = rememberCoroutineScope()
-    val zone = remember { ZoneId.systemDefault() }
+    val clock = rememberLocalClock()
+    val zone = clock.zone
+    val today = clock.toLocalDate()
 
     var selectedTab by rememberSaveable { mutableIntStateOf(RECORD_TAB_BILLS) }
     LaunchedEffect(reviewTabRequestToken) {
@@ -93,11 +104,11 @@ internal fun RecordsScreen(
             onReviewTabRequestHandled()
         }
     }
-    val month = remember { YearMonth.now(zone) }
-    val monthStart = remember(month) {
+    val month = YearMonth.from(today)
+    val monthStart = remember(month, zone) {
         month.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
     }
-    val monthEnd = remember(month) {
+    val monthEnd = remember(month, zone) {
         month.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
     }
     val transactions by remember(dao, month) {
@@ -105,7 +116,14 @@ internal fun RecordsScreen(
     }.collectAsState(initial = emptyList())
 
     var editingBill by remember { mutableStateOf<TransactionEntity?>(null) }
-    var monthlyAggregate by remember(month) { mutableStateOf<MonthlyStatsEntity?>(null) }
+    var editingTodo by remember { mutableStateOf<TodoEntity?>(null) }
+    var trace by remember { mutableStateOf<ReviewTrace?>(null) }
+    var merchantSearch by rememberSaveable { mutableStateOf("") }
+    var filterCategory by rememberSaveable { mutableStateOf("") }
+    var filterChannel by rememberSaveable { mutableStateOf("") }
+    val pending by remember(dao) { dao.observePendingTransactions() }.collectAsState(initial = emptyList())
+    val screenshots by remember(dao) { dao.observeScreenshots() }.collectAsState(initial = emptyList())
+    var monthlyAggregate by remember(month, zone) { mutableStateOf<MonthlyStatsEntity?>(null) }
     var reviewTableBusy by remember { mutableStateOf(false) }
     val phasedReviews by remember(dao) {
         dao.observePhasedReviews(20)
@@ -136,6 +154,17 @@ internal fun RecordsScreen(
 
     var selectedEpochDay by rememberSaveable { mutableLongStateOf(LocalDate.now().toEpochDay()) }
     val selectedReviewDate = remember(selectedEpochDay) { LocalDate.ofEpochDay(selectedEpochDay) }
+    val dayStart = selectedReviewDate.atStartOfDay(zone).toInstant().toEpochMilli()
+    val dayEnd = selectedReviewDate.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    val timelineTransactions by remember(dao, dayStart, dayEnd) {
+        dao.observeTransactions(dayStart, dayEnd)
+    }.collectAsState(initial = emptyList())
+    val completedTodos by remember(dao, dayStart, dayEnd) {
+        dao.observeCompletedTodos(dayStart, dayEnd)
+    }.collectAsState(initial = emptyList())
+    val windows by remember(dao, selectedReviewDate) {
+        dao.observeSummaryWindows(selectedReviewDate.toString())
+    }.collectAsState(initial = emptyList())
     val review by remember(dao, selectedEpochDay) {
         dao.observeDailyReview(selectedReviewDate.toString())
     }.collectAsState(initial = null)
@@ -237,6 +266,58 @@ internal fun RecordsScreen(
                         transactions = transactions,
                     )
                 }
+                if (pending.isNotEmpty() || screenshots.isNotEmpty()) {
+                    item(key = "records-inbox") {
+                        NightbookCard {
+                            Text("待确认收件箱", color = NightInk.text)
+                            Text("支付候选 ${pending.size} 笔 · 截图 ${screenshots.size} 张", color = NightInk.muted)
+                        }
+                    }
+                    items(screenshots, key = { "screenshot-${it.uri}" }) { row ->
+                        NightbookCard {
+                            Text("截图 · ${Instant.ofEpochMilli(row.capturedAt).atZone(zone).toLocalDateTime()}", color = NightInk.text)
+                            Row {
+                                TextButton(onClick = { onOpenScreenshot(android.net.Uri.parse(row.uri)) }) { Text("预览并识图") }
+                                TextButton(onClick = {
+                                    scope.launch { runCatching { dao.setScreenshotState(row.uri, "IGNORED") }
+                                        .onFailure { onNotify("无法忽略截图，请重试。") } }
+                                }) { Text("忽略") }
+                            }
+                        }
+                    }
+                    items(pending, key = { "pending-${it.id}" }) { row ->
+                        NightbookCard {
+                            Text("${row.merchant} · ${row.channel} · ¥${money(row.amount)}", color = NightInk.text)
+                            Row {
+                                TextButton(onClick = { editingBill = row }) { Text("核对") }
+                                TextButton(onClick = {
+                                    scope.launch { runCatching { dao.setTransactionStatus(row.id, "CONFIRMED") }
+                                        .onFailure { onNotify("确认失败，请重试。") } }
+                                }) { Text("确认") }
+                                TextButton(onClick = {
+                                    scope.launch { runCatching { dao.setTransactionStatus(row.id, "IGNORED") }
+                                        .onFailure { onNotify("操作失败，请重试。") } }
+                                }) { Text("忽略") }
+                            }
+                        }
+                    }
+                }
+                val confirmed = transactions.filter { row ->
+                    row.status == "CONFIRMED" && row.merchant.contains(merchantSearch.trim(), ignoreCase = true) &&
+                        (filterCategory.isEmpty() || row.category == filterCategory) &&
+                        (filterChannel.isEmpty() || row.channel == filterChannel)
+                }
+                item(key = "records-bill-filters") {
+                    NightbookCard {
+                        OutlinedTextField(merchantSearch, { merchantSearch = it }, label = { Text("搜索商户") },
+                            singleLine = true, modifier = Modifier.fillMaxWidth())
+                        BillFilter("类别", transactions.map { it.category }.distinct().sorted(), filterCategory) { filterCategory = it }
+                        BillFilter("渠道", transactions.map { it.channel }.distinct().sorted(), filterChannel) { filterChannel = it }
+                        val sum = Ledger.totals(confirmed)
+                        Text("筛选小计 · 实付 ¥${money(Ledger.yuan(sum.expense))} · 个人承担 ¥${money(Ledger.yuan(sum.personal))}", color = NightInk.text)
+                        Text("普通收入 ¥${money(Ledger.yuan(sum.income))} · 核销入账 ¥${money(Ledger.yuan(sum.recovered))}", color = NightInk.muted)
+                    }
+                }
                 item(key = "records-confirmed-title") {
                     Text(
                         text = stringResource(R.string.records_confirmed_title),
@@ -245,7 +326,6 @@ internal fun RecordsScreen(
                     )
                 }
 
-                val confirmed = transactions.filter { it.status == "CONFIRMED" }
                 if (confirmed.isEmpty()) {
                     item(key = "records-empty") {
                         EmptyRecordsCard(stringResource(R.string.records_empty))
@@ -271,13 +351,59 @@ internal fun RecordsScreen(
                         }
                     }
                 }
+            } else if (selectedTab == RECORD_TAB_TIMELINE) {
+                item(key = "timeline-date") {
+                    ReviewDateSelector(selectedReviewDate, selectedReviewDate < today,
+                        onPrevious = { selectedEpochDay-- }, onNext = { if (selectedReviewDate < today) selectedEpochDay++ })
+                }
+                val events = buildList {
+                    timelineTransactions.filter { it.status == "CONFIRMED" }.forEach { tx ->
+                        add(TimelineItem("bill-${tx.id}", tx.timestamp, "${tx.merchant} · ¥${money(tx.amount)}") { editingBill = tx })
+                    }
+                    completedTodos.forEach { task ->
+                        val time = task.completedAt ?: return@forEach
+                        add(TimelineItem("task-${task.id}", time, "完成 · ${task.title}") { editingTodo = task })
+                    }
+                    windows.forEach { window ->
+                        val label = when (window.kind) { "DAILY" -> "全天总结"; "FIXED" -> "固定阶段"; else -> "间隔阶段" }
+                        val state = when (window.state) {
+                            "SAVED" -> ""
+                            "EMPTY" -> " · 无新增来源"
+                            "NO_CAPTURE" -> " · 无采集记录"
+                            "EXPIRED" -> " · 输入已过期"
+                            else -> " · 待重试"
+                        }
+                        add(TimelineItem("window-${window.id}", window.endMillis, label + state) {
+                            scope.launch {
+                                val phase = window.reviewId?.let { dao.phasedReview(it) }
+                                trace = if (window.kind == "DAILY" && review != null) {
+                                    ReviewTrace(label, review!!.summary, review!!.sources, window.startMillis, window.endMillis)
+                                } else ReviewTrace(label, phase?.summary ?: state.trim(' ', '·'), phase?.sources,
+                                    window.startMillis, window.endMillis)
+                            }
+                        })
+                    }
+                    val daily = review
+                    if (daily != null && windows.none { it.kind == "DAILY" && it.state == "SAVED" }) {
+                        add(TimelineItem("manual-daily", daily.coverageEnd ?: daily.createdAt, "日复盘") {
+                            trace = ReviewTrace("日复盘", daily.summary, daily.sources, daily.coverageStart, daily.coverageEnd)
+                        })
+                    }
+                }
+                if (events.isEmpty()) item(key = "timeline-empty") { EmptyRecordsCard("这天暂无已记录事件") }
+                items(events.sortedBy { it.time }, key = { it.id }) { event ->
+                    val at = Instant.ofEpochMilli(event.time).atZone(zone)
+                    val stamp = if (at.toLocalDate() > selectedReviewDate && at.toLocalTime() == java.time.LocalTime.MIDNIGHT)
+                        "24:00" else at.toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm"))
+                    TextButton(onClick = event.open) { Text("$stamp  ${event.label}") }
+                }
             } else {
                 item(key = "records-review-date") {
                     ReviewDateSelector(
                         date = selectedReviewDate,
-                        canGoNext = selectedReviewDate < LocalDate.now(),
+                        canGoNext = selectedReviewDate < today,
                         onPrevious = { selectedEpochDay -= 1L },
-                        onNext = { if (selectedReviewDate < LocalDate.now()) selectedEpochDay += 1L },
+                        onNext = { if (selectedReviewDate < today) selectedEpochDay += 1L },
                     )
                 }
                 item(key = "records-review-actions") {
@@ -350,6 +476,8 @@ internal fun RecordsScreen(
                     }
                     item(key = "records-review-summary") {
                         ReviewSummaryCard(review = review!!)
+                        val row = review!!
+                        TextButton(onClick = { trace = ReviewTrace("日复盘", row.summary, row.sources, row.coverageStart, row.coverageEnd) }) { Text("查看覆盖与来源") }
                     }
                 }
 
@@ -363,6 +491,7 @@ internal fun RecordsScreen(
                     }
                     items(phasedReviews, key = { "phase-${it.id}" }) { phase ->
                         PhaseHistoryCard(phase)
+                        TextButton(onClick = { trace = ReviewTrace("阶段总结", phase.summary, phase.sources, phase.startMillis, phase.endMillis) }) { Text("查看覆盖与来源") }
                     }
                 }
             }
@@ -370,6 +499,8 @@ internal fun RecordsScreen(
 
     }
 
+    trace?.let { row -> ReviewTraceDialog(dao, row, { trace = null }, { trace = null; editingBill = it }, { trace = null; editingTodo = it }) }
+    editingTodo?.let { task -> TodoEditorDialog(task, task.date, task.domain, { editingTodo = null }, onNotify) }
     editingBill?.let { bill ->
         TransactionEditorDialog(
             title = stringResource(R.string.tx_edit_title),
@@ -394,6 +525,12 @@ private fun SegmentedTabs(selected: Int, onSelect: (Int) -> Unit) {
             label = stringResource(R.string.records_tab_bills),
             selected = selected == RECORD_TAB_BILLS,
             onClick = { onSelect(RECORD_TAB_BILLS) },
+            modifier = Modifier.weight(1f),
+        )
+        RecordTab(
+            label = "时间线",
+            selected = selected == RECORD_TAB_TIMELINE,
+            onClick = { onSelect(RECORD_TAB_TIMELINE) },
             modifier = Modifier.weight(1f),
         )
         RecordTab(
@@ -437,9 +574,7 @@ private fun MonthlyStatsCard(
     transactions: List<TransactionEntity>,
     aggregate: MonthlyStatsEntity?,
 ) {
-    val liveExpense = transactions
-        .filter { it.status == "CONFIRMED" && it.type == "EXPENSE" }
-        .sumOf { it.amount }
+    val liveExpense = Ledger.yuan(Ledger.totals(transactions).expense)
     val completion = aggregate?.todoCompletionRate ?: 0f
     NightbookCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -494,8 +629,9 @@ private fun MonthlyStatsCard(
 @Composable
 private fun MonthOverview(month: YearMonth, transactions: List<TransactionEntity>) {
     val confirmed = transactions.filter { it.status == "CONFIRMED" }
-    val expense = confirmed.filter { it.type == "EXPENSE" }.sumOf { it.amount }
-    val income = confirmed.filter { it.type == "INCOME" }.sumOf { it.amount }
+    val totals = Ledger.totals(confirmed)
+    val expense = Ledger.yuan(totals.expense)
+    val income = Ledger.yuan(totals.income)
     NightbookCard {
         Text(
             text = stringResource(
@@ -634,7 +770,7 @@ private fun ReviewDateSelector(
 
 @Composable
 private fun ReviewMetricsCard(review: DailyReviewEntity) {
-    val zone = remember { ZoneId.systemDefault() }
+    val zone = ZoneId.systemDefault()
     val wakeTime = review.firstWakeTime.ifBlank { "--:--" }
     NightbookCard {
         Row(
@@ -765,7 +901,7 @@ private fun PhaseHistoryCard(phase: PhasedReviewEntity) {
     val immediate = decodeTaskList(phase.immediateTasks)
     val later = decodeTaskList(phase.laterTasks)
     val info = decodeTaskList(phase.infoOnly)
-    val zone = remember { ZoneId.systemDefault() }
+    val zone = ZoneId.systemDefault()
     var expanded by remember(phase.id) { mutableStateOf(false) }
     NightbookCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
