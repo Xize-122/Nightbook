@@ -1,0 +1,92 @@
+name: Publish Nightbook 0.4.0 APK
+
+on:
+  push:
+    branches:
+      - publish/apk-v0.4.0
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: nightbook-apk-v0.4.0
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the verified APK
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: b04152626a11673c1409d9869dcda25b1c8751b5
+          persist-credentials: false
+
+      - name: Set up ORAS
+        uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+        with:
+          version: '1.3.0'
+
+      - name: Publish and verify the APK
+        shell: bash
+        working-directory: artifacts/apk
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE: ghcr.io/xize-122/nightbook-apk:0.4.0
+          APK: Nightbook-v0.4.0-debug.apk
+          APK_SHA256: b016fe497b328aed2bab5c2065f7615d227095077d894696c4bc2e2b61a0d23d
+          SOURCE: https://github.com/Xize-122/Nightbook
+          REVISION: b04152626a11673c1409d9869dcda25b1c8751b5
+          APK_MEDIA_TYPE: application/vnd.android.package-archive
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' "$APK_SHA256" "$APK" | sha256sum --check
+          anonymous_config="$RUNNER_TEMP/nightbook-anonymous-registry.json"
+          printf '{"auths":{}}\n' > "$anonymous_config"
+          if oras repo tags "${PACKAGE%:*}" --registry-config "$anonymous_config" >/dev/null 2>&1; then
+            echo "::error::The package name is already publicly accessible."
+            exit 1
+          fi
+          printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'oras logout ghcr.io >/dev/null' EXIT
+          if oras manifest fetch "$PACKAGE" --descriptor > "$RUNNER_TEMP/manifest-descriptor.json" 2> "$RUNNER_TEMP/manifest-error"; then
+            echo "Checking the existing 0.4.0 package."
+          elif grep -Eqi 'not found|manifest unknown|name unknown|404' "$RUNNER_TEMP/manifest-error"; then
+            oras push "$PACKAGE" \
+              --artifact-type "$APK_MEDIA_TYPE" \
+              --annotation "org.opencontainers.image.source=$SOURCE" \
+              --annotation "org.opencontainers.image.revision=$REVISION" \
+              --annotation "org.opencontainers.image.version=0.4.0" \
+              --annotation "org.opencontainers.image.description=Nightbook 0.4.0 Android debug APK" \
+              "$APK:$APK_MEDIA_TYPE"
+            oras manifest fetch "$PACKAGE" --descriptor > "$RUNNER_TEMP/manifest-descriptor.json"
+          else
+            cat "$RUNNER_TEMP/manifest-error" >&2
+            exit 1
+          fi
+
+          digest=$(jq -er '.digest' "$RUNNER_TEMP/manifest-descriptor.json")
+          package_ref="${PACKAGE%:*}@$digest"
+          oras manifest fetch "$package_ref" | jq -e \
+            --arg name "$APK" --arg layer "sha256:$APK_SHA256" --arg source "$SOURCE" \
+            '.annotations["org.opencontainers.image.source"] == $source and
+             (.layers | length) == 1 and
+             .layers[0].annotations["org.opencontainers.image.title"] == $name and
+             .layers[0].digest == $layer' > /dev/null
+          mkdir -p "$RUNNER_TEMP/nightbook-apk"
+          oras pull "$package_ref" --output "$RUNNER_TEMP/nightbook-apk"
+          printf '%s  %s\n' "$APK_SHA256" "$RUNNER_TEMP/nightbook-apk/$APK" | sha256sum --check
+
+          {
+            printf 'APK: %s\n' "$APK"
+            printf 'SHA-256: %s\n' "$APK_SHA256"
+            printf 'Package: %s\n' "$package_ref"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          if metadata=$(gh api "/users/Xize-122/packages/container/nightbook-apk" 2> "$RUNNER_TEMP/package-error"); then
+            jq -e '.visibility == "private"' <<< "$metadata" > /dev/null
+            jq -c '{name,visibility,html_url,repository:(.repository.full_name // null)}' <<< "$metadata"
+          else
+            cat "$RUNNER_TEMP/package-error"
+          fi
