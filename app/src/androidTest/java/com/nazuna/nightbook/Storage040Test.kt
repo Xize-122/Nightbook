@@ -17,6 +17,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -117,12 +119,42 @@ class Storage040Test {
                 <worksheet><sheetData><row><c r="B1" t="s"><v>0</v></c></row></sheetData></worksheet>
             """.trimIndent())
         }
-        val parsed = TableFileParser.parseXlsx(output.toByteArray().inputStream(), "合成.xlsx")
+        val parsed = TableFileParser.parseXlsx(output.toByteArray().inputStream(), "合成.xlsx", context.cacheDir)
         assertEquals(listOf("排班", "缺页", "交接"), parsed.sheetNames)
         assertTrue(parsed.markdown.contains("客户交接"))
         assertTrue(parsed.truncated)
         assertTrue(parsed.warnings.any { it.contains("缺页") })
         assertTrue(parsed.markdown.length < 20_000)
+    }
+
+    @Test fun smallWorkbookWithZip64DataDescriptorCanBeRead() {
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            zip.putNextEntry(ZipEntry("xl/worksheets/sheet1.xml"))
+            zip.write("""
+                <worksheet><sheetData><row><c r="A1" t="inlineStr"><is><t>ZIP64 回归</t></is></c></row></sheetData></worksheet>
+            """.trimIndent().toByteArray())
+            zip.closeEntry()
+        }
+        // Widen the two size fields in the streaming descriptor while keeping its small payload.
+        val standard = output.toByteArray()
+        val source = ByteBuffer.wrap(standard).order(ByteOrder.LITTLE_ENDIAN)
+        val endOfDirectory = standard.size - 22
+        val directoryStart = source.getInt(endOfDirectory + 16)
+        val descriptor = directoryStart - 16
+        assertEquals(0x08074b50, source.getInt(descriptor))
+        val archive = ByteBuffer.allocate(standard.size + 8).order(ByteOrder.LITTLE_ENDIAN)
+        archive.put(standard, 0, descriptor + 8)
+        archive.putLong(source.getInt(descriptor + 8).toLong())
+        archive.putLong(source.getInt(descriptor + 12).toLong())
+        archive.put(standard, directoryStart, standard.size - directoryStart)
+        archive.putShort(4, 45)
+        archive.putShort(directoryStart + 8 + 6, 45)
+        archive.putInt(endOfDirectory + 8 + 16, directoryStart + 8)
+
+        val parsed = TableFileParser.parseXlsx(archive.array().inputStream(), "zip64.xlsx", context.cacheDir)
+        assertEquals(listOf("Sheet1"), parsed.sheetNames)
+        assertTrue(parsed.markdown.contains("ZIP64 回归"))
     }
 
     @Test fun billAndActionRollbackAndDeduplicateAfterRetry() = runBlocking {
