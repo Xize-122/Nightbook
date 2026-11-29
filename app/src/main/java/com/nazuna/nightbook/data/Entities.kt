@@ -12,7 +12,7 @@ import org.json.JSONObject
  * insertion; the database never stores a full raw notification body. [aiScreened] marks logs
  * that have already been evaluated by the optional AI message filter.
  */
-@Entity(tableName = "notif_logs", indices = [Index(value = ["timestamp"])])
+@Entity(tableName = "notif_logs", indices = [Index(value = ["timestamp"]), Index(value = ["sourceKey"], unique = true)])
 data class NotifLogEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val packageName: String,
@@ -21,10 +21,14 @@ data class NotifLogEntity(
     val content: String,
     val timestamp: Long,
     @ColumnInfo(defaultValue = "0") val aiScreened: Boolean = false,
+    val sourceKey: String? = null,
+    val excludedUntil: Long? = null,
+    val assessment: String? = null,
+    val retryAt: Long? = null,
 )
 
 /** Money event. [type] is EXPENSE or INCOME; [status] is PENDING, CONFIRMED or IGNORED. */
-@Entity(tableName = "transactions", indices = [Index(value = ["timestamp"])])
+@Entity(tableName = "transactions", indices = [Index(value = ["timestamp"]), Index(value = ["sourceKey"], unique = true), Index(value = ["settlesId"])])
 data class TransactionEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val amount: Double,
@@ -34,10 +38,15 @@ data class TransactionEntity(
     val channel: String,
     val status: String = "PENDING",
     val timestamp: Long,
+    @ColumnInfo(defaultValue = "''") val note: String = "",
+    @ColumnInfo(defaultValue = "'PERSONAL'") val purpose: String = "PERSONAL",
+    val personalCents: Long? = null,
+    val settlesId: Long? = null,
+    val sourceKey: String? = null,
 )
 
 /** A single day's task. [date] is a local-date key in yyyy-MM-dd form. */
-@Entity(tableName = "todos", indices = [Index(value = ["date"])])
+@Entity(tableName = "todos", indices = [Index(value = ["date"]), Index(value = ["parentId"]), Index(value = ["transactionId"])])
 data class TodoEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val title: String,
@@ -48,6 +57,9 @@ data class TodoEntity(
     val priority: String = "MEDIUM",
     @ColumnInfo(defaultValue = "''")
     val firstStepHint: String = "",
+    val completedAt: Long? = null,
+    val parentId: Long? = null,
+    val transactionId: Long? = null,
 )
 
 /** One nightly review per local day. [date] is both the key and the human-readable day. */
@@ -65,6 +77,9 @@ data class DailyReviewEntity(
     val reasoningContent: String = "",
     @ColumnInfo(defaultValue = "'DAILY'")
     val reviewType: String = "DAILY",
+    val coverageStart: Long? = null,
+    val coverageEnd: Long? = null,
+    val sources: String? = null,
 )
 
 /** One persisted conversation turn in the future review/insight chat. */
@@ -104,6 +119,25 @@ data class PhasedReviewEntity(
     val infoOnly: String,
     val modelId: String,
     val createdAt: Long,
+    val sources: String? = null,
+)
+
+@Entity(tableName = "summary_windows", indices = [Index(value = ["endMillis"])])
+data class SummaryWindowEntity(
+    @PrimaryKey val id: String,
+    val reportDate: String,
+    val kind: String,
+    val startMillis: Long,
+    val endMillis: Long,
+    val state: String,
+    val reviewId: Long? = null,
+)
+
+@Entity(tableName = "screenshot_inbox")
+data class ScreenshotEntity(
+    @PrimaryKey val uri: String,
+    val capturedAt: Long,
+    @ColumnInfo(defaultValue = "'PENDING'") val state: String = "PENDING",
 )
 
 /** Complete export payload. Empty lists mean "empty table", never "field missing". */

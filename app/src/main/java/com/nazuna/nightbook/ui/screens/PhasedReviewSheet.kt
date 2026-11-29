@@ -193,6 +193,7 @@ internal fun PhasedReviewSheet(
                                 immediateTasks = encodeTaskList(review.immediateTasks),
                                 laterTasks = encodeTaskList(review.laterTasks),
                                 infoOnly = encodeTaskList(review.infoOnly),
+                                sources = review.sources,
                                 modelId = prefs.activeModelId,
                                 createdAt = System.currentTimeMillis(),
                             ),

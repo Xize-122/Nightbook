@@ -33,6 +33,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +55,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.nazuna.nightbook.R
 import com.nazuna.nightbook.data.NightbookDatabase
+import com.nazuna.nightbook.data.Ledger
 import com.nazuna.nightbook.data.SmartBillParser
 import com.nazuna.nightbook.data.TodoEntity
 import com.nazuna.nightbook.data.TransactionEntity
@@ -64,6 +66,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.UUID
 import java.util.Locale
 
 /**
@@ -77,6 +83,8 @@ internal fun QuickBillDialog(
     initialBill: RecognizedBill? = null,
     initialHint: String = "",
     sourceChannel: String = stringResource(R.string.quick_channel),
+    screenshotUri: String? = null,
+    onRetryImage: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onNotify: (String) -> Unit,
 ) {
@@ -87,7 +95,7 @@ internal fun QuickBillDialog(
 
     var smartText by rememberSaveable { mutableStateOf(initialSeed) }
     var amountText by rememberSaveable {
-        mutableStateOf(initialBill?.amount?.let { String.format(Locale.US, "%.2f", it) } ?: "")
+        mutableStateOf(initialBill?.amount?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.2f", it) } ?: "")
     }
     var merchant by rememberSaveable { mutableStateOf(initialBill?.merchant.orEmpty()) }
     var type by rememberSaveable { mutableStateOf(initialBill?.type ?: "EXPENSE") }
@@ -96,15 +104,49 @@ internal fun QuickBillDialog(
     }
     var note by rememberSaveable { mutableStateOf(initialBill?.note.orEmpty()) }
     var aiTip by rememberSaveable { mutableStateOf(initialBill?.nazunaTip.orEmpty()) }
-    var suggestedTodo by rememberSaveable { mutableStateOf<String?>(null) }
+    var suggestedTodo by rememberSaveable { mutableStateOf(initialBill?.suggestedAction) }
     var makeTodo by rememberSaveable { mutableStateOf(false) }
+    var actionDate by rememberSaveable { mutableStateOf("") }
+    var actionDetails by rememberSaveable { mutableStateOf("") }
+    var dateTime by rememberSaveable { mutableStateOf(initialBill?.occurredAt.orEmpty().replace('T', ' ')) }
+    var status by rememberSaveable { mutableStateOf(if (initialBill == null || initialBill.status == "PAID") "CONFIRMED" else "PENDING") }
+    var purpose by rememberSaveable { mutableStateOf("PERSONAL") }
+    var shares by rememberSaveable { mutableStateOf("3") }
+    var personalAmount by rememberSaveable { mutableStateOf("") }
+    var mergeId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var settlesId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val draftKey = rememberSaveable { "draft:" + UUID.randomUUID().toString() }
+    val receivables by remember(dao) { dao.observeReceivables() }.collectAsState(initial = emptyList())
+    val pending by remember(dao) { dao.observePendingTransactions() }.collectAsState(initial = emptyList())
+    val zone = ZoneId.systemDefault()
     var aiBusy by remember { mutableStateOf(false) }
     var aiError by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     var saveFailed by remember { mutableStateOf(false) }
 
-    val amount = amountText.toDoubleOrNull()
-    val canSave = amount != null && amount > 0.0 && !saving
+    val amount = amountText.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 && it <= 1_000_000_000.0 }
+    val timestamp = dateTime.trim().takeIf { it.isNotEmpty() }?.let {
+        runCatching { LocalDateTime.parse(it, DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm")
+            .withResolverStyle(java.time.format.ResolverStyle.STRICT)).atZone(zone).toInstant().toEpochMilli() }.getOrNull()
+    }
+    val todoDate = actionDate.trim().takeIf { it.isNotEmpty() }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+    val pickedTime = timestamp ?: System.currentTimeMillis()
+    val matching = pending.filter { row ->
+        amount != null && row.type == type && Ledger.cents(row.amount) == Ledger.cents(amount) &&
+            kotlin.math.abs(row.timestamp - pickedTime) <= 30 * 60 * 1000L
+    }
+    val total = amount?.let(Ledger::cents)
+    val personal = total?.let { cents ->
+        when {
+            type != "EXPENSE" || purpose == "PERSONAL" -> null
+            purpose == "SPLIT" -> shares.toIntOrNull()?.takeIf { it in 2..999 }?.let { Ledger.share(cents, it) }
+            else -> personalAmount.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 && it <= Ledger.yuan(cents) }
+                ?.let(Ledger::cents)
+        }
+    }
+    val canSave = total != null && total > 0 && !saving && (dateTime.isBlank() || timestamp != null) &&
+        (type != "EXPENSE" || purpose == "PERSONAL" || personal != null) &&
+        (!makeTodo || (!suggestedTodo.isNullOrBlank() && (actionDate.isBlank() || todoDate != null)))
     val failureText = stringResource(R.string.common_operation_failed)
     val aiFailed = stringResource(R.string.quick_ai_failed)
     val aiBusyText = stringResource(R.string.quick_ai_busy)
@@ -343,6 +385,61 @@ internal fun QuickBillDialog(
                             )
                         }
                     }
+                    onRetryImage?.let { retry ->
+                        TextButton(onClick = retry) { Text("查看原图、裁剪或重试") }
+                    }
+                    OutlinedTextField(dateTime, { dateTime = it; mergeId = null }, singleLine = true,
+                        label = { Text("交易时间 yyyy-MM-dd HH:mm") },
+                        supportingText = { Text("留空按保存时刻") }, modifier = Modifier.fillMaxWidth())
+                    if (initialBill != null) {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(status == "PENDING", { status = "PENDING" }, { Text("待核实") })
+                            FilterChip(status == "CONFIRMED", { status = "CONFIRMED" }, { Text("确认成功交易") })
+                            FilterChip(status == "IGNORED", { status = "IGNORED" }, { Text("失败／忽略") })
+                        }
+                    }
+                    if (type == "EXPENSE") {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("PERSONAL" to "个人消费", "SPLIT" to "AA 垫付",
+                                "REIMBURSEMENT" to "待报销", "REFUND" to "退款跟进").forEach { (value, label) ->
+                                FilterChip(purpose == value, { purpose = value }, { Text(label) })
+                            }
+                        }
+                        if (purpose == "SPLIT") {
+                            OutlinedTextField(shares, { shares = it }, label = { Text("均摊人数（含自己）") }, singleLine = true)
+                        } else if (purpose != "PERSONAL") {
+                            OutlinedTextField(personalAmount, { personalAmount = it }, label = { Text("个人承担金额") }, singleLine = true)
+                        }
+                        if (personal != null) {
+                            Text("个人承担 ¥${Ledger.yuan(personal)} · 待收 ¥${Ledger.yuan(total - personal)}")
+                        }
+                    } else if (receivables.isNotEmpty()) {
+                        Text("关联核销（可选）", color = NightInk.text)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            receivables.forEach { row ->
+                                FilterChip(settlesId == row.id, { settlesId = row.id.takeUnless { it == settlesId } },
+                                    { Text("${row.merchant} ¥${row.amount}") })
+                            }
+                        }
+                    }
+                    if (screenshotUri != null && matching.isNotEmpty()) {
+                        Text("相同金额与方向，交易时间相差不超过 30 分钟。请核对商户和渠道。", color = NightInk.muted)
+                        TextButton(onClick = { mergeId = null }) { Text(if (mergeId == null) "另存一笔 · 已选" else "另存一笔") }
+                        matching.forEach { row ->
+                            FilterChip(mergeId == row.id, { mergeId = row.id }, {
+                                Text("补充 ${row.merchant} · ${row.channel} · ¥${row.amount}")
+                            })
+                        }
+                    }
+                    if (suggestedTodo.isNullOrBlank() && !makeTodo) {
+                        TextButton(onClick = { makeTodo = true }) { Text("添加后续待办") }
+                    }
+                    if (makeTodo) {
+                        OutlinedTextField(suggestedTodo.orEmpty(), { suggestedTodo = it }, label = { Text("后续事项") })
+                        OutlinedTextField(actionDetails, { actionDetails = it }, label = { Text("对象与金额（可选）") })
+                        OutlinedTextField(actionDate, { actionDate = it }, label = { Text("日期 yyyy-MM-dd（可选）") })
+                        TextButton(onClick = { makeTodo = false }) { Text("仅保存账单") }
+                    }
                     if (saveFailed) {
                         Text(
                             text = failureText,
@@ -361,34 +458,22 @@ internal fun QuickBillDialog(
                         scope.launch {
                             val ok = withContext(Dispatchers.IO) {
                                 runCatching {
-                                    val txId = dao.insertTransaction(
+                                    dao.saveBillWithTodo(
                                         TransactionEntity(
-                                            amount = amount!!,
-                                            type = type,
-                                            merchant = merchant.trim().ifBlank { "未知商户" },
-                                            category = category,
-                                            channel = sourceChannel,
-                                            status = "CONFIRMED",
-                                            timestamp = System.currentTimeMillis(),
+                                            amount = Ledger.yuan(requireNotNull(total)), type = type,
+                                            merchant = merchant.trim().ifBlank { "未知商户" }, category = category,
+                                            channel = sourceChannel, status = status, timestamp = pickedTime,
+                                            note = note.trim(), purpose = if (type == "EXPENSE") purpose else "PERSONAL",
+                                            personalCents = personal, settlesId = settlesId.takeIf { type == "INCOME" },
+                                            sourceKey = screenshotUri?.let { "screenshot:$it" } ?: draftKey,
                                         ),
+                                        todo = suggestedTodo?.takeIf { makeTodo && it.isNotBlank() }?.let {
+                                            TodoEntity(title = it.take(120), domain = "LIFE", status = "ACTIVE",
+                                                date = todoDate?.toString() ?: "", firstStepHint = actionDetails.trim())
+                                        },
+                                        mergeId = mergeId?.takeIf { candidate -> matching.any { it.id == candidate } },
+                                        screenshotUri = screenshotUri,
                                     )
-                                    if (makeTodo && !suggestedTodo.isNullOrBlank()) {
-                                        try {
-                                            dao.insertTodo(
-                                                TodoEntity(
-                                                    title = suggestedTodo!!.take(120),
-                                                    domain = "LIFE",
-                                                    status = "ACTIVE",
-                                                    date = LocalDate.now().toString(),
-                                                    priority = "MEDIUM",
-                                                    firstStepHint = "",
-                                                ),
-                                            )
-                                        } catch (error: Exception) {
-                                            dao.deleteTransaction(txId)
-                                            throw error
-                                        }
-                                    }
                                 }.isSuccess
                             }
                             saving = false
@@ -407,7 +492,7 @@ internal fun QuickBillDialog(
                         text = if (saving) {
                             stringResource(R.string.quick_saving)
                         } else {
-                            stringResource(R.string.smart_confirm_entry)
+                            if (makeTodo) "保存并添加待办" else "仅保存账单"
                         },
                     )
                 }

@@ -62,6 +62,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nazuna.nightbook.R
 import com.nazuna.nightbook.data.AppPrefs
+import com.nazuna.nightbook.data.Ledger
+import com.nazuna.nightbook.ui.rememberLocalClock
 import com.nazuna.nightbook.data.ImageSlot
 import com.nazuna.nightbook.data.NightbookDatabase
 import com.nazuna.nightbook.data.NotificationParser
@@ -102,9 +104,12 @@ internal fun HomeScreen(
     val dao = remember(context) { NightbookDatabase.get(context.applicationContext).dao() }
     val scope = rememberCoroutineScope()
 
-    val now = remember { System.currentTimeMillis() }
-    val recentTransactions by remember(dao) {
-        dao.observeTransactions(now - DAY_MILLIS, now)
+    val clock = rememberLocalClock()
+    val today = clock.toLocalDate()
+    val zone = clock.zone
+    val recentTransactions by remember(dao, today, zone) {
+        dao.observeTransactions(today.atStartOfDay(zone).toInstant().toEpochMilli(),
+            today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli())
     }.collectAsState(initial = emptyList())
     val pendingTransactions by remember(dao) {
         dao.observePendingTransactions()
@@ -117,21 +122,17 @@ internal fun HomeScreen(
     }.collectAsState(initial = null)
 
     var tomorrowSelected by rememberSaveable { mutableStateOf(false) }
-    val selectedDate = remember(tomorrowSelected) {
-        LocalDate.now().plusDays(if (tomorrowSelected) 1L else 0L)
-    }
+    val selectedDate = today.plusDays(if (tomorrowSelected) 1L else 0L)
     val tasks by remember(dao, selectedDate) {
         dao.observeOpenAndDoneTodos(selectedDate.toString())
     }.collectAsState(initial = emptyList())
 
     var phoneStats by remember { mutableStateOf<PhoneStats?>(null) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(clock) {
         phoneStats = PhoneStatsCollector.collect(context)
     }
 
-    val expense24h = recentTransactions
-        .filter { it.type == "EXPENSE" && it.status != "IGNORED" }
-        .sumOf { it.amount }
+    val expense24h = Ledger.yuan(Ledger.totals(recentTransactions).expense)
     val bubbleText = latestReview?.summary
         ?.trim()
         ?.takeIf { it.isNotBlank() }
@@ -179,7 +180,7 @@ internal fun HomeScreen(
             Spacer(Modifier.height(4.dp))
             Text(
                 text = buildString {
-                    append(LocalDate.now().format(DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.SIMPLIFIED_CHINESE)))
+                    append(today.format(DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.SIMPLIFIED_CHINESE)))
                     append(" · ")
                     append(context.getString(R.string.home_kicker))
                 },
@@ -342,7 +343,10 @@ internal fun HomeScreen(
                 EmptyHint(stringResource(R.string.home_tasks_empty))
             }
         } else {
-            items(tasks, key = { "task-${it.id}" }) { todo ->
+            val roots = tasks.filter { task -> task.parentId == null || tasks.none { it.id == task.parentId } }
+            items(roots, key = { "task-${it.id}" }) { todo ->
+                var expanded by rememberSaveable(todo.id) { mutableStateOf(false) }
+                val children = tasks.filter { it.parentId == todo.id }
                 TaskRow(
                     todo = todo,
                     onBreakdown = { breakingDownTodo = todo },
@@ -357,6 +361,22 @@ internal fun HomeScreen(
                         }
                     },
                 )
+                if (children.isNotEmpty()) {
+                    TextButton(onClick = { expanded = !expanded }) {
+                        Text((if (expanded) "收起" else "展开") + "步骤 ${children.count { it.status == "DONE" }}/${children.size}")
+                    }
+                    if (expanded) children.forEach { child ->
+                        TaskRow(child, onBreakdown = { editingTodo = child }, onToggle = { done ->
+                            scope.launch {
+                                runCatching { dao.setTodoStatus(child.id, if (done) "DONE" else "ACTIVE") }
+                                    .onFailure { onNotify(failureMessage) }
+                            }
+                        })
+                    }
+                }
+                if (todo.transactionId != null) TextButton(onClick = {
+                    scope.launch { editingTransaction = dao.transaction(todo.transactionId) }
+                }) { Text("打开关联账单") }
             }
         }
 
@@ -829,6 +849,20 @@ internal fun TransactionEditorDialog(
     var amountText by rememberSaveable(existing?.id) {
         mutableStateOf(existing?.amount?.let(::editableAmount) ?: initialAmountText)
     }
+    var billNote by rememberSaveable(existing?.id) { mutableStateOf(existing?.note.orEmpty()) }
+    val formatter = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm")
+        .withResolverStyle(java.time.format.ResolverStyle.STRICT)
+    val zone = java.time.ZoneId.systemDefault()
+    var billTime by rememberSaveable(existing?.id) { mutableStateOf(existing?.timestamp?.let {
+        java.time.Instant.ofEpochMilli(it).atZone(zone).format(formatter)
+    }.orEmpty()) }
+    val updatedTime = billTime.takeIf { it.isNotBlank() }?.let {
+        runCatching { java.time.LocalDateTime.parse(it, formatter).atZone(zone).toInstant().toEpochMilli() }.getOrNull()
+    }
+    var personalText by rememberSaveable(existing?.id) { mutableStateOf(existing?.personalCents?.let {
+        Ledger.yuan(it).toString()
+    }.orEmpty()) }
+    var linkedTodo by remember { mutableStateOf<TodoEntity?>(null) }
     var merchant by rememberSaveable(existing?.id) {
         mutableStateOf(existing?.merchant ?: initialMerchant)
     }
@@ -989,6 +1023,24 @@ internal fun TransactionEditorDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                OutlinedTextField(billNote, { billNote = it }, label = { Text("备注") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(billTime, { billTime = it }, label = { Text("交易时间 yyyy-MM-dd HH:mm") },
+                    supportingText = { Text("留空时保留原交易时间，新账单使用保存时刻") }, modifier = Modifier.fillMaxWidth())
+                existing?.let { bill ->
+                    if (bill.purpose != "PERSONAL") {
+                        OutlinedTextField(personalText, { personalText = it }, label = { Text("个人承担金额") }, singleLine = true)
+                        var recovered by remember(bill.id) { mutableStateOf(0L) }
+                        LaunchedEffect(bill.id) {
+                            recovered = dao.settlements(bill.id).sumOf { Ledger.cents(it.amount) }
+                        }
+                        Text("待收 ¥${Ledger.yuan((Ledger.receivable(bill) - recovered).coerceAtLeast(0))} · 已收 ¥${Ledger.yuan(recovered)}")
+                    }
+                    var tasks by remember(bill.id) { mutableStateOf<List<TodoEntity>>(emptyList()) }
+                    LaunchedEffect(bill.id) { tasks = dao.todosForTransaction(bill.id) }
+                    tasks.forEach { task ->
+                        TextButton(onClick = { linkedTodo = task }) { Text("待办 · ${task.title}") }
+                    }
+                }
                 Spacer(Modifier.height(14.dp))
                 Text(
                     text = stringResource(R.string.quick_category),
@@ -1053,10 +1105,16 @@ internal fun TransactionEditorDialog(
             Button(
                 onClick = {
                     val entered = amountText.toDoubleOrNull() ?: return@Button
-                    if (!entered.isFinite() || entered <= 0.0) return@Button
+                    if (!entered.isFinite() || entered <= 0.0 || entered > 1_000_000_000.0) return@Button
+                    if (billTime.isNotBlank() && updatedTime == null) { saveFailed = true; return@Button }
+                    val personalCents = if (existing?.purpose != null && existing.purpose != "PERSONAL") {
+                        val value = personalText.toDoubleOrNull()?.takeIf { it.isFinite() && it in 0.0..entered }
+                        if (value == null) { saveFailed = true; return@Button }
+                        Ledger.cents(value)
+                    } else existing?.personalCents
                     saving = true
                     saveFailed = false
-                    val rounded = (entered * 100.0).roundToLong() / 100.0
+                    val rounded = Ledger.yuan(Ledger.cents(entered))
                     val merchantValue = merchant.trim().ifBlank {
                         context.getString(R.string.quick_manual_merchant)
                     }
@@ -1071,13 +1129,17 @@ internal fun TransactionEditorDialog(
                                             merchant = merchantValue,
                                             category = category,
                                             channel = defaultChannel,
+                                            note = billNote.trim(),
                                             status = "CONFIRMED",
-                                            timestamp = System.currentTimeMillis(),
+                                            timestamp = updatedTime ?: System.currentTimeMillis(),
                                         ),
                                     )
                                 } else {
-                                    dao.updateTransaction(
+                                    dao.correctTransaction(
                                         existing.copy(
+                                            note = billNote.trim(),
+                                            timestamp = if (existing.timestamp.let { java.time.Instant.ofEpochMilli(it).atZone(zone).format(formatter) } == billTime) existing.timestamp else updatedTime ?: existing.timestamp,
+                                            personalCents = personalCents,
                                             amount = rounded,
                                             type = type,
                                             merchant = merchantValue,
@@ -1121,6 +1183,9 @@ internal fun TransactionEditorDialog(
             }
         },
     )
+    linkedTodo?.let { task ->
+        TodoEditorDialog(task, task.date, task.domain, onDismiss = { linkedTodo = null }, onNotify = onNotify)
+    }
 }
 
 @Composable
@@ -1137,6 +1202,8 @@ internal fun TodoEditorDialog(
     val focusRequester = remember { FocusRequester() }
 
     var title by rememberSaveable(existing?.id) { mutableStateOf(existing?.title.orEmpty()) }
+    var parent by remember { mutableStateOf<TodoEntity?>(null) }
+    var linkedBill by remember { mutableStateOf<TransactionEntity?>(null) }
     var domain by rememberSaveable(existing?.id) {
         mutableStateOf(existing?.domain ?: initialDomain)
     }
@@ -1166,6 +1233,12 @@ internal fun TodoEditorDialog(
         },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                existing?.parentId?.let { id ->
+                    TextButton(onClick = { scope.launch { parent = dao.todo(id) } }) { Text("打开原任务") }
+                }
+                existing?.transactionId?.let { id ->
+                    TextButton(onClick = { scope.launch { linkedBill = dao.transaction(id) } }) { Text("打开关联账单") }
+                }
                 OutlinedTextField(
                     value = title,
                     onValueChange = { candidate ->
@@ -1297,6 +1370,12 @@ internal fun TodoEditorDialog(
             }
         },
     )
+    parent?.let { task ->
+        TodoEditorDialog(task, task.date, task.domain, onDismiss = { parent = null }, onNotify = onNotify)
+    }
+    linkedBill?.let { bill ->
+        TransactionEditorDialog("关联账单", bill, onDismiss = { linkedBill = null }, onNotify = onNotify)
+    }
 }
 
 private fun runDbAction(

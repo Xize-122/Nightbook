@@ -52,13 +52,12 @@ class ScreenshotObserver(
         super.onChange(selfChange, uri)
         if (!hasImageReadPermission()) return
         scope.launch {
-            val screenshot = runCatching { findRecentScreenshot() }.getOrNull() ?: return@launch
-            if (!markAndCheck(screenshot)) return@launch
-            onScreenshot(screenshot)
+            val screenshots = runCatching { findRecentScreenshots() }.getOrDefault(emptyList())
+            screenshots.asReversed().filter(::markAndCheck).forEach(onScreenshot)
         }
     }
 
-    private fun findRecentScreenshot(): Uri? {
+    private fun findRecentScreenshots(): List<Uri> = buildList {
         val now = System.currentTimeMillis()
         val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
         val pathColumn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -90,7 +89,7 @@ class ScreenshotObserver(
             val addedIndex = cursor.getColumnIndex(MediaStore.Images.Media.DATE_ADDED)
             val takenIndex = cursor.getColumnIndex(MediaStore.Images.Media.DATE_TAKEN)
             val pathIndex = cursor.getColumnIndex(pathColumn)
-            if (idIndex < 0) return null
+            if (idIndex < 0) return@use
 
             while (cursor.moveToNext()) {
                 val name = if (nameIndex >= 0) cursor.getString(nameIndex).orEmpty() else ""
@@ -104,10 +103,9 @@ class ScreenshotObserver(
                 if (age < 0L || age > MAX_AGE_MILLIS) continue
                 val id = cursor.getLong(idIndex)
                 if (id <= 0L) continue
-                return ContentUris.withAppendedId(collection, id)
+                add(ContentUris.withAppendedId(collection, id))
             }
         }
-        return null
     }
 
     private fun looksLikeScreenshot(name: String, path: String): Boolean {

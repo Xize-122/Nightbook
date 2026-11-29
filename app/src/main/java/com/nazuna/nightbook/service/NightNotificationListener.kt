@@ -7,7 +7,6 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
@@ -17,7 +16,6 @@ import com.nazuna.nightbook.review.AiMessageFilter
 import com.nazuna.nightbook.data.NotifLogEntity
 import com.nazuna.nightbook.data.NightbookDao
 import com.nazuna.nightbook.data.NightbookDatabase
-import com.nazuna.nightbook.data.TransactionDeduplicator
 import com.nazuna.nightbook.data.TransactionEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -29,7 +27,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.util.Locale
+import java.security.MessageDigest
 
 class NightNotificationListener : NotificationListenerService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -106,6 +104,7 @@ class NightNotificationListener : NotificationListenerService() {
                 packageName = packageName,
                 title = title,
                 body = body,
+                key = sbn.key,
                 postedAt = sbn.postTime.takeIf { it > 0L } ?: System.currentTimeMillis(),
             )
         } catch (error: Exception) {
@@ -116,9 +115,6 @@ class NightNotificationListener : NotificationListenerService() {
 
     private suspend fun process(incoming: Incoming) {
         try {
-            val now = SystemClock.elapsedRealtime()
-            if (isPayloadDuplicate(incoming, now)) return
-
             val appName = appNameFor(incoming.packageName)
             val analysis = NotificationParser.analyze(
                 content = incoming.body,
@@ -137,51 +133,32 @@ class NightNotificationListener : NotificationListenerService() {
             }
 
             val payment = analysis.payment
-            if (payment != null && isRecentPayment(payment.amount, payment.merchant, now)) {
-                return
-            }
-
-            if (payment != null &&
-                !TransactionDeduplicator.shouldAccept(payment.amount, payment.channel, now)
-            ) {
-                return
-            }
-
+            val source = "notification:" + MessageDigest.getInstance("SHA-256")
+                .digest("${incoming.key}\u0000${incoming.postedAt}\u0000${incoming.title}\u0000${incoming.body}".toByteArray())
+                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            val redactedTitle = NotificationParser.redactSensitive(incoming.title, incoming.body).text
+            val paymentId = Regex("(?:交易单号|交易号|订单编号|订单号)[：: ]*([A-Za-z0-9_-]{8,})")
+                .find(incoming.body)?.groupValues?.get(1)
+            val paymentSource = if (payment != null && paymentId != null) {
+                val identity = "${payment.channel}:$paymentId"
+                "payment:" + MessageDigest.getInstance("SHA-256").digest(identity.toByteArray())
+                    .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            } else source
+            val captured = dao.captureNotification(
+                NotifLogEntity(packageName = incoming.packageName, appName = appName, title = redactedTitle,
+                    content = analysis.redactedContent, timestamp = incoming.postedAt, sourceKey = source),
+                payment?.let {
+                    TransactionEntity(amount = it.amount, type = it.type, merchant = it.merchant, category = it.category,
+                        channel = it.channel, status = "PENDING", timestamp = incoming.postedAt, sourceKey = paymentSource)
+                },
+            )
+            if (!captured) return
             val counters = prefs.recordWatchedNotification()
-            val redactedTitle = NotificationParser.redactSensitive(
-                incoming.title,
-                incoming.body,
-            ).text
-            dao.insertNotifLog(
-                NotifLogEntity(
-                    packageName = incoming.packageName,
-                    appName = appName,
-                    title = redactedTitle,
-                    content = analysis.redactedContent,
-                    timestamp = incoming.postedAt,
-                ),
-            )
             scheduleAiFilter()
-
             if (payment == null) {
-                NazunaNotifier.refresh(
-                    applicationContext,
-                    NazunaStatus.Standby(counters.watched),
-                )
+                NazunaNotifier.refresh(applicationContext, NazunaStatus.Standby(counters.watched))
                 return
             }
-
-            dao.insertTransaction(
-                TransactionEntity(
-                    amount = payment.amount,
-                    type = payment.type,
-                    merchant = payment.merchant,
-                    category = payment.category,
-                    channel = payment.channel,
-                    status = "PENDING",
-                    timestamp = incoming.postedAt,
-                ),
-            )
             NazunaNotifier.refresh(
                 applicationContext,
                 NazunaStatus.BillCaptured(payment.amount, payment.merchant),
@@ -212,27 +189,6 @@ class NightNotificationListener : NotificationListenerService() {
                 aiFilterJob = null
             }
         }
-    }
-
-    /**
-     * Deduplicate the same package/title/body payload, not merely the same group title.
-     * A three-minute title-only window was swallowing every new group chat message.
-     */
-    private fun isPayloadDuplicate(incoming: Incoming, now: Long): Boolean {
-        recentPayloads.entries.removeAll { now - it.value > PAYLOAD_DEDUPE_MILLIS }
-        val key = "${incoming.packageName}\u0000${incoming.title}\u0000${incoming.body}"
-        val previous = recentPayloads[key]
-        recentPayloads[key] = now
-        return previous != null && now - previous < PAYLOAD_DEDUPE_MILLIS
-    }
-
-    /** The timestamp is refreshed for every repeated amount+merchant pair, preventing bursts. */
-    private fun isRecentPayment(amount: Double, merchant: String, now: Long): Boolean {
-        recentPayments.entries.removeAll { now - it.value > PAYMENT_DEDUPE_MILLIS }
-        val key = String.format(Locale.US, "%.2f", amount) + "\u0000" + merchant.trim()
-        val previous = recentPayments[key]
-        recentPayments[key] = now
-        return previous != null && now - previous < PAYMENT_DEDUPE_MILLIS
     }
 
     private fun appNameFor(packageName: String): String =
@@ -292,6 +248,7 @@ class NightNotificationListener : NotificationListenerService() {
     }
 
     private data class Incoming(
+        val key: String,
         val packageName: String,
         val title: String,
         val body: String,
@@ -300,8 +257,6 @@ class NightNotificationListener : NotificationListenerService() {
 
     companion object {
         private const val TAG = "NightNotification"
-        private const val PAYLOAD_DEDUPE_MILLIS = 12_000L
-        private const val PAYMENT_DEDUPE_MILLIS = 60L * 1000L
         private const val AI_FILTER_DEBOUNCE_MILLIS = 120_000L
 
         @Volatile
@@ -369,7 +324,5 @@ class NightNotificationListener : NotificationListenerService() {
 
         // Process-wide so a listener rebind does not erase the short anti-spam windows.
         private val processMutex = Mutex()
-        private val recentPayloads = LinkedHashMap<String, Long>()
-        private val recentPayments = LinkedHashMap<String, Long>()
     }
 }

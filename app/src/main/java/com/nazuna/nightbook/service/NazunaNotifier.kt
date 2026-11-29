@@ -230,7 +230,7 @@ object NazunaNotifier {
         baseBuilder(context, CHANNEL_CRITICAL, status)
             .setOngoing(false)
             .setAutoCancel(true)
-            .setOnlyAlertOnce(false)
+            .setOnlyAlertOnce(true)
             .setShowWhen(true)
             .setWhen(System.currentTimeMillis())
             .setCategory(Notification.CATEGORY_EVENT)
@@ -279,30 +279,31 @@ object NazunaNotifier {
     }
 
     /** High-priority screenshot prompt with the native 识图/忽略 action pair. */
-    fun showScreenshot(context: Context, uri: Uri) {
+    fun showScreenshot(context: Context, uri: Uri, pendingCount: Int) {
         val app = context.applicationContext
         ensureChannels(app)
         val thumbnail = screenshotThumbnail(app, uri)
         val recognizeIntent = screenshotRecognizePendingIntent(app, uri)
+        val caption = "待处理 ${pendingCount} 张截图，点此预览。"
         val builder = Notification.Builder(app, CHANNEL_CRITICAL)
             .setSmallIcon(R.drawable.ic_nazuna_status)
             .setLargeIcon(thumbnail ?: largeAvatar(app))
             .setColor(ACCENT)
             .setContentTitle("【七草荠看到你截屏了】")
-            .setContentText("西沢，这张要识图记账吗？")
+            .setContentText(caption)
             .setStyle(
                 if (thumbnail != null) {
                     Notification.BigPictureStyle()
                         .bigPicture(thumbnail)
                         .setBigContentTitle("【七草荠看到你截屏了】")
-                        .setSummaryText("西沢，这张要识图记账吗？")
+                        .setSummaryText(caption)
                 } else {
                     Notification.BigTextStyle().bigText("【七草荠看到你截屏了】西沢，这张要识图记账吗？")
                 },
             )
             .setContentIntent(recognizeIntent)
             .setAutoCancel(true)
-            .setOnlyAlertOnce(false)
+            .setOnlyAlertOnce(true)
             .setShowWhen(true)
             .setWhen(System.currentTimeMillis())
             .setCategory(Notification.CATEGORY_EVENT)
@@ -318,7 +319,7 @@ object NazunaNotifier {
                 Notification.Action.Builder(
                     Icon.createWithResource(app, R.drawable.ic_nazuna_status),
                     "忽略",
-                    ignoreScreenshotPendingIntent(app),
+                    ignoreScreenshotPendingIntent(app, uri),
                 ).build(),
             )
         app.getSystemService(NotificationManager::class.java)
@@ -347,6 +348,7 @@ object NazunaNotifier {
     private fun screenshotRecognizePendingIntent(context: Context, uri: Uri): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             action = MainActivity.ACTION_RECOGNIZE_SCREENSHOT
+            data = uri
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -379,9 +381,11 @@ object NazunaNotifier {
         )
     }
 
-    private fun ignoreScreenshotPendingIntent(context: Context): PendingIntent {
+    private fun ignoreScreenshotPendingIntent(context: Context, uri: Uri): PendingIntent {
         val intent = Intent(context, NightWatchService::class.java).apply {
             action = NightWatchService.ACTION_IGNORE_SCREENSHOT
+            data = uri
+            putExtra(MainActivity.EXTRA_SCREENSHOT_URI, uri.toString())
         }
         return PendingIntent.getService(
             context,

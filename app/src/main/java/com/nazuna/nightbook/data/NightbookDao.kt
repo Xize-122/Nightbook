@@ -2,6 +2,7 @@ package com.nazuna.nightbook.data
 
 import androidx.room.Dao
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
@@ -34,27 +35,39 @@ abstract class NightbookDao {
 
     @Query(
         "SELECT * FROM notif_logs " +
-            "WHERE timestamp >= :start AND timestamp < :endExclusive " +
+            "WHERE timestamp >= :start AND timestamp < :endExclusive AND excludedUntil IS NULL " +
             "ORDER BY timestamp DESC, id DESC"
     )
     abstract suspend fun notifLogsInRange(start: Long, endExclusive: Long): List<NotifLogEntity>
 
     @Query(
-        "SELECT COUNT(*) FROM notif_logs WHERE timestamp >= :start AND timestamp < :endExclusive",
+        "SELECT COUNT(*) FROM notif_logs WHERE timestamp >= :start AND timestamp < :endExclusive AND excludedUntil IS NULL",
     )
     abstract suspend fun countNotifLogsInRange(start: Long, endExclusive: Long): Long
+
+    @Query("DELETE FROM notif_logs WHERE timestamp >= :start AND timestamp < :endExclusive AND (excludedUntil IS NULL OR excludedUntil <= :now)")
+    abstract suspend fun deleteRetainedNotifLogsInRange(start: Long, endExclusive: Long, now: Long): Int
 
     @Query("DELETE FROM notif_logs WHERE timestamp >= :start AND timestamp < :endExclusive")
     abstract suspend fun deleteNotifLogsInRange(start: Long, endExclusive: Long): Int
 
-    @Query("DELETE FROM notif_logs WHERE timestamp < :cutoffExclusive")
-    abstract suspend fun deleteNotifLogsBefore(cutoffExclusive: Long): Int
+    @Query("DELETE FROM notif_logs WHERE excludedUntil <= :now OR (excludedUntil IS NULL AND timestamp < :cutoffExclusive AND (retryAt IS NULL OR aiScreened = 1))")
+    abstract suspend fun deleteExpiredNotifLogs(cutoffExclusive: Long, now: Long): Int
 
     @Query(
-        "SELECT * FROM notif_logs WHERE aiScreened = 0 " +
-            "ORDER BY timestamp ASC, id ASC LIMIT :limit",
+        "SELECT * FROM notif_logs WHERE aiScreened = 0 AND (retryAt IS NULL OR retryAt <= :now) " +
+            "ORDER BY CASE WHEN timestamp >= :start AND timestamp < :end THEN 0 ELSE 1 END, timestamp ASC, id ASC LIMIT :limit",
     )
-    abstract suspend fun unscreenedNotifLogs(limit: Int): List<NotifLogEntity>
+    abstract suspend fun unscreenedNotifLogs(limit: Int, now: Long, start: Long, end: Long): List<NotifLogEntity>
+
+    @Query("SELECT * FROM notif_logs WHERE excludedUntil > :now ORDER BY excludedUntil DESC")
+    abstract suspend fun excludedNotifLogs(now: Long): List<NotifLogEntity>
+
+    @Query("UPDATE notif_logs SET excludedUntil = NULL, aiScreened = 1, assessment = NULL, retryAt = NULL WHERE id = :id AND excludedUntil > :now")
+    abstract suspend fun restoreNotifLog(id: Long, now: Long): Int
+
+    @Query("SELECT * FROM notif_logs WHERE id = :id")
+    abstract suspend fun notifLog(id: Long): NotifLogEntity?
 
     @Query("SELECT COUNT(*) FROM notif_logs WHERE aiScreened = 0")
     abstract suspend fun countUnscreenedNotifLogs(): Int
@@ -67,21 +80,106 @@ abstract class NightbookDao {
 
     /** Keep the notification log intentionally tiny: anything older than seven days is discarded. */
     suspend fun cleanupOldNotifLogs(now: Long = System.currentTimeMillis()): Int =
-        deleteNotifLogsBefore(now - SEVEN_DAYS_MILLIS)
+        deleteExpiredNotifLogs(now - SEVEN_DAYS_MILLIS, now)
 
     // ----- Money -----
 
     @Insert
     abstract suspend fun insertTransaction(row: TransactionEntity): Long
 
+    @Query("SELECT * FROM transactions WHERE sourceKey = :sourceKey")
+    abstract suspend fun transactionBySource(sourceKey: String): TransactionEntity?
+
+    @Query("SELECT * FROM transactions WHERE id = :id")
+    abstract suspend fun transaction(id: Long): TransactionEntity?
+
+    @Query("SELECT * FROM transactions WHERE status = 'CONFIRMED' AND type = 'EXPENSE' AND purpose != 'PERSONAL' ORDER BY timestamp DESC")
+    abstract fun observeReceivables(): Flow<List<TransactionEntity>>
+
+    @Query("SELECT * FROM transactions WHERE settlesId = :id AND status = 'CONFIRMED'")
+    abstract suspend fun settlements(id: Long): List<TransactionEntity>
+
+    @Query("SELECT * FROM todos WHERE transactionId = :id ORDER BY id")
+    abstract suspend fun todosForTransaction(id: Long): List<TodoEntity>
+
+    @Query("SELECT * FROM notif_logs WHERE sourceKey = :sourceKey")
+    abstract suspend fun notificationBySource(sourceKey: String): NotifLogEntity?
+
+    @Transaction
+    open suspend fun captureNotification(log: NotifLogEntity, payment: TransactionEntity?): Boolean {
+        val source = requireNotNull(log.sourceKey)
+        if (notificationBySource(source) != null || transactionBySource(source) != null) return false
+        insertNotifLog(log)
+        if (payment != null && payment.sourceKey?.let { transactionBySource(it) } == null) insertTransaction(payment)
+        return true
+    }
+
+    @Transaction
+    open suspend fun saveBillWithTodo(
+        row: TransactionEntity, todo: TodoEntity?, mergeId: Long? = null, screenshotUri: String? = null,
+    ): Long {
+        screenshotUri?.let { uri ->
+            screenshot(uri)?.state?.removePrefix("SAVED:")?.toLongOrNull()?.let { return it }
+        }
+        row.sourceKey?.let { transactionBySource(it)?.let { found -> return found.id } }
+        row.settlesId?.let { id ->
+            val original = requireNotNull(transaction(id))
+            require(original.type == "EXPENSE" && original.status == "CONFIRMED" && row.type == "INCOME")
+            val available = Ledger.receivable(original) - settlements(id).filter { it.id != row.id }.sumOf { Ledger.cents(it.amount) }
+            require(Ledger.cents(row.amount) in 1..available) { "核销金额超出未结余额" }
+        }
+        val id = if (mergeId == null) insertTransaction(row) else {
+            val found = requireNotNull(transaction(mergeId))
+            require(found.status != "IGNORED")
+            correctTransaction(row.copy(id = mergeId, sourceKey = found.sourceKey ?: row.sourceKey))
+            mergeId
+        }
+        if (todo != null) insertTodo(todo.copy(transactionId = id))
+        if (screenshotUri != null) setScreenshotState(screenshotUri, "SAVED:$id")
+        return id
+    }
+
     @Update
     abstract suspend fun updateTransaction(row: TransactionEntity): Int
 
     @Query("DELETE FROM transactions WHERE id = :id")
-    abstract suspend fun deleteTransaction(id: Long): Int
+    protected abstract suspend fun removeTransaction(id: Long): Int
 
-    @Query("UPDATE transactions SET status = :status WHERE id = :id")
-    abstract suspend fun setTransactionStatus(id: Long, status: String): Int
+    @Query("UPDATE todos SET transactionId = NULL WHERE transactionId = :id")
+    protected abstract suspend fun unlinkBillTodos(id: Long)
+
+    @Query("SELECT COUNT(*) FROM transactions WHERE settlesId = :id")
+    protected abstract suspend fun settlementCount(id: Long): Int
+
+    @Transaction
+    open suspend fun deleteTransaction(id: Long): Int {
+        require(settlementCount(id) == 0) { "请先处理已关联的核销" }
+        unlinkBillTodos(id)
+        return removeTransaction(id)
+    }
+
+    @Transaction
+    open suspend fun correctTransaction(row: TransactionEntity) {
+        val original = requireNotNull(transaction(row.id))
+        require(row.personalCents == null || row.personalCents in 0..Ledger.cents(row.amount))
+        val recovered = settlements(row.id).sumOf { Ledger.cents(it.amount) }
+        require(Ledger.receivable(row) >= recovered) { "修改后的应收低于已核销金额" }
+        if (original.settlesId != null) {
+            val source = requireNotNull(transaction(original.settlesId))
+            val available = Ledger.receivable(source) -
+                settlements(source.id).filter { it.id != row.id }.sumOf { Ledger.cents(it.amount) }
+            require(row.type == "INCOME" && Ledger.cents(row.amount) in 1..available)
+        }
+        check(updateTransaction(row) == 1)
+    }
+
+    @Transaction
+    open suspend fun setTransactionStatus(id: Long, status: String): Int {
+        val row = transaction(id) ?: return 0
+        if (status != "CONFIRMED") require(settlementCount(id) == 0) { "请先处理已关联的核销" }
+        correctTransaction(row.copy(status = status))
+        return 1
+    }
 
     @Query(
         "SELECT * FROM transactions " +
@@ -116,10 +214,38 @@ abstract class NightbookDao {
     abstract suspend fun updateTodo(row: TodoEntity): Int
 
     @Query("DELETE FROM todos WHERE id = :id")
-    abstract suspend fun deleteTodo(id: Long): Int
+    protected abstract suspend fun removeTodo(id: Long): Int
 
-    @Query("UPDATE todos SET status = :status WHERE id = :id")
-    abstract suspend fun setTodoStatus(id: Long, status: String): Int
+    @Query("UPDATE todos SET parentId = NULL WHERE parentId = :id")
+    protected abstract suspend fun unlinkChildTasks(id: Long)
+
+    @Transaction
+    open suspend fun deleteTodo(id: Long): Int {
+        unlinkChildTasks(id)
+        return removeTodo(id)
+    }
+
+    @Query("UPDATE todos SET status = :status, completedAt = CASE WHEN :status = 'DONE' THEN COALESCE(completedAt, :now) ELSE NULL END WHERE id = :id")
+    abstract suspend fun setTodoStatus(id: Long, status: String, now: Long = System.currentTimeMillis()): Int
+
+    @Query("SELECT * FROM todos WHERE id = :id")
+    abstract suspend fun todo(id: Long): TodoEntity?
+
+    @Query("SELECT * FROM todos WHERE parentId = :id ORDER BY id")
+    abstract fun observeChildren(id: Long): Flow<List<TodoEntity>>
+
+    @Query("SELECT * FROM todos WHERE completedAt >= :start AND completedAt < :end ORDER BY completedAt")
+    abstract fun observeCompletedTodos(start: Long, end: Long): Flow<List<TodoEntity>>
+
+    @Query("SELECT * FROM todos WHERE parentId = :id ORDER BY id")
+    abstract suspend fun children(id: Long): List<TodoEntity>
+
+    @Transaction
+    open suspend fun saveTaskSteps(parentId: Long, steps: List<TodoEntity>) {
+        requireNotNull(todo(parentId))
+        val titles = children(parentId).mapTo(mutableSetOf()) { it.title }
+        insertTodos(steps.filter { titles.add(it.title) }.map { it.copy(parentId = parentId) })
+    }
 
     @Query("SELECT * FROM todos WHERE date = :date ORDER BY id")
     abstract fun observeTodos(date: String): Flow<List<TodoEntity>>
@@ -128,7 +254,7 @@ abstract class NightbookDao {
     abstract fun observePendingTodos(): Flow<List<TodoEntity>>
 
     @Query(
-        "SELECT * FROM todos WHERE date = :date AND status IN ('ACTIVE', 'DONE') ORDER BY id"
+        "SELECT * FROM todos WHERE (date = :date OR date = '') AND status IN ('ACTIVE', 'DONE') ORDER BY id"
     )
     abstract fun observeOpenAndDoneTodos(date: String): Flow<List<TodoEntity>>
 
@@ -167,12 +293,67 @@ abstract class NightbookDao {
     /** Keeps the review and its newly drafted todos all-or-nothing. */
     @Transaction
     open suspend fun saveNightlyReview(review: DailyReviewEntity, newTodos: List<TodoEntity>) {
-        upsertDailyReview(review)
-        if (newTodos.isNotEmpty()) insertTodos(newTodos)
+        val current = dailyReview(review.date)
+        if ((current?.coverageEnd ?: 0) <= (review.coverageEnd ?: review.createdAt)) upsertDailyReview(review)
+        newTodos.groupBy { it.date }.forEach { (date, rows) ->
+            val keys = todosInRange(date, java.time.LocalDate.parse(date).plusDays(1).toString())
+                .mapTo(mutableSetOf()) { it.domain to it.title }
+            insertTodos(rows.filter { keys.add(it.domain to it.title) })
+        }
     }
+
+    @Query("SELECT * FROM summary_windows WHERE state IN ('PENDING', 'RETRY') AND endMillis <= :now")
+    abstract suspend fun unfinishedSummaryWindows(now: Long): List<SummaryWindowEntity>
+
+    @Query("SELECT * FROM summary_windows WHERE id = :id")
+    abstract suspend fun summaryWindow(id: String): SummaryWindowEntity?
+
+    @Query("SELECT * FROM summary_windows WHERE reportDate = :date ORDER BY endMillis, startMillis")
+    abstract fun observeSummaryWindows(date: String): Flow<List<SummaryWindowEntity>>
+
+    @Query("SELECT * FROM summary_windows WHERE reportDate = :date ORDER BY endMillis, startMillis")
+    abstract suspend fun summaryWindows(date: String): List<SummaryWindowEntity>
+
+    @Query("SELECT * FROM phased_reviews WHERE id = :id")
+    abstract suspend fun phasedReview(id: Long): PhasedReviewEntity?
+
+    @Upsert
+    abstract suspend fun saveSummaryWindow(window: SummaryWindowEntity)
+
+    @Transaction
+    open suspend fun finishStage(window: SummaryWindowEntity, review: PhasedReviewEntity?) {
+        if (summaryWindow(window.id)?.state in setOf("SAVED", "EMPTY", "EXPIRED", "NO_CAPTURE")) return
+        val reviewId = review?.let { insertPhasedReview(it) }
+        saveSummaryWindow(window.copy(reviewId = reviewId))
+    }
+
+    @Transaction
+    open suspend fun finishDaily(window: SummaryWindowEntity, review: DailyReviewEntity, todos: List<TodoEntity>) {
+        if (summaryWindow(window.id)?.state == "SAVED") return
+        saveNightlyReview(review, todos)
+        saveSummaryWindow(window)
+    }
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    abstract suspend fun enqueueScreenshot(row: ScreenshotEntity): Long
+
+    @Query("UPDATE screenshot_inbox SET state = :state WHERE uri = :uri")
+    abstract suspend fun setScreenshotState(uri: String, state: String): Int
+
+    @Query("SELECT * FROM screenshot_inbox WHERE state = 'PENDING' ORDER BY capturedAt DESC")
+    abstract fun observeScreenshots(): Flow<List<ScreenshotEntity>>
+
+    @Query("SELECT * FROM screenshot_inbox WHERE uri = :uri")
+    abstract suspend fun screenshot(uri: String): ScreenshotEntity?
+
+    @Query("SELECT COUNT(*) FROM screenshot_inbox WHERE state = 'PENDING'")
+    abstract suspend fun pendingScreenshots(): Int
 
     @Query("DELETE FROM daily_reviews WHERE date = :date")
     abstract suspend fun deleteDailyReview(date: String): Int
+
+    @Query("SELECT * FROM daily_reviews WHERE date = :date")
+    abstract suspend fun dailyReview(date: String): DailyReviewEntity?
 
     @Query("SELECT * FROM daily_reviews WHERE date = :date")
     abstract fun observeDailyReview(date: String): Flow<DailyReviewEntity?>
@@ -299,6 +480,9 @@ abstract class NightbookDao {
         dailyReviews = allDailyReviews(),
     )
 
+    @Query("DELETE FROM screenshot_inbox WHERE state LIKE 'SAVED:%'")
+    abstract suspend fun clearScreenshotLinks()
+
     @Query("DELETE FROM notif_logs")
     abstract suspend fun clearNotifLogs()
 
@@ -324,25 +508,29 @@ abstract class NightbookDao {
     abstract suspend fun insertDailyReviews(rows: List<DailyReviewEntity>)
 
     /**
-     * Full replace inside one transaction. IDs from a previous export are preserved so a backup
-     * round-trip is lossless. Any duplicate or constraint violation aborts the whole restore.
+     * The legacy format contains only four tables. New IDs keep preserved historical source links
+     * from pointing at unrelated imported rows. Duplicate keys abort the entire restore.
      */
     @Transaction
     open suspend fun replaceSnapshot(snapshot: NightbookSnapshot) {
         require(snapshot.notifLogs.all { it.id > 0L }) { "Notification IDs must be preserved" }
-        require(snapshot.transactions.all { it.id > 0L }) { "Transaction IDs must be preserved" }
+        require(snapshot.transactions.all { it.id > 0L && it.amount.isFinite() && it.amount in 0.0..1_000_000_000.0 })
         require(snapshot.todos.all { it.id > 0L }) { "Todo IDs must be preserved" }
         require(snapshot.dailyReviews.distinctBy { it.date }.size == snapshot.dailyReviews.size) {
             "Daily review dates must be unique"
         }
 
+        require(snapshot.notifLogs.distinctBy { it.id }.size == snapshot.notifLogs.size)
+        require(snapshot.transactions.distinctBy { it.id }.size == snapshot.transactions.size)
+        require(snapshot.todos.distinctBy { it.id }.size == snapshot.todos.size)
         clearNotifLogs()
+        clearScreenshotLinks()
         clearTransactions()
         clearTodos()
         clearDailyReviews()
-        insertNotifLogs(snapshot.notifLogs)
-        insertTransactions(snapshot.transactions)
-        insertTodos(snapshot.todos)
+        insertNotifLogs(snapshot.notifLogs.map { it.copy(id = 0) })
+        insertTransactions(snapshot.transactions.map { it.copy(id = 0) })
+        insertTodos(snapshot.todos.map { it.copy(id = 0) })
         insertDailyReviews(snapshot.dailyReviews)
     }
 
