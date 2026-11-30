@@ -4,11 +4,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -18,12 +16,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -32,8 +28,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -66,6 +62,7 @@ import com.nazuna.nightbook.data.Ledger
 import com.nazuna.nightbook.ui.rememberLocalClock
 import com.nazuna.nightbook.data.ImageSlot
 import com.nazuna.nightbook.data.NightbookDatabase
+import com.nazuna.nightbook.data.NightbookDao
 import com.nazuna.nightbook.data.NotificationParser
 import com.nazuna.nightbook.data.ReviewTodoMatcher
 import com.nazuna.nightbook.data.SmartBillParser
@@ -73,9 +70,13 @@ import com.nazuna.nightbook.data.TodoEntity
 import com.nazuna.nightbook.data.TransactionEntity
 import com.nazuna.nightbook.review.PhoneStats
 import com.nazuna.nightbook.review.PhoneStatsCollector
+import com.nazuna.nightbook.ui.BeerGold
+import com.nazuna.nightbook.ui.NightBadge
 import com.nazuna.nightbook.ui.NightInk
-import com.nazuna.nightbook.ui.NightbookCard
+import com.nazuna.nightbook.ui.NightCard
+import com.nazuna.nightbook.ui.NightSectionHeader
 import com.nazuna.nightbook.ui.NightbookSlotImage
+import com.nazuna.nightbook.ui.SurfaceElevated
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -99,6 +100,10 @@ internal fun HomeScreen(
     onRetryReview: () -> Unit,
     onNotify: (String) -> Unit,
     onOpenChat: () -> Unit = {},
+    manualReviewRunning: Boolean = false,
+    onOpenPhaseReview: () -> Unit = {},
+    onRunDailyReview: () -> Unit = {},
+    onOpenReviewHistory: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val prefs = remember(context) { AppPrefs(context.applicationContext) }
@@ -134,7 +139,7 @@ internal fun HomeScreen(
     }
 
     val expense24h = Ledger.yuan(Ledger.totals(recentTransactions).expense)
-    val bubbleText = latestReview?.summary
+    val bubbleText = latestReview?.let { it.userNote.ifBlank { it.summary } }
         ?.trim()
         ?.takeIf { it.isNotBlank() }
         ?.let { summary ->
@@ -155,38 +160,21 @@ internal fun HomeScreen(
     val failureMessage = stringResource(R.string.common_operation_failed)
     val txConfirmed = stringResource(R.string.home_tx_confirmed)
     val txIgnored = stringResource(R.string.home_tx_ignored)
-    val todoConfirmed = stringResource(R.string.home_todo_confirmed)
-    val todoIgnored = stringResource(R.string.home_todo_ignored)
     val todoDone = stringResource(R.string.home_todo_done)
     val todoReopened = stringResource(R.string.home_todo_reopened)
     val copySuccess = stringResource(R.string.home_copy_success)
     val copyEmpty = stringResource(R.string.home_copy_empty)
 
     LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 132.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 92.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "home-title") {
             Text(
-                text = stringResource(R.string.tab_home),
-                color = NightInk.text,
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    fontWeight = FontWeight.Light,
-                    letterSpacing = 2.sp,
-                ),
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = buildString {
-                    append(today.format(DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.SIMPLIFIED_CHINESE)))
-                    append(" · ")
-                    append(context.getString(R.string.home_kicker))
-                },
+                text = today.format(DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.SIMPLIFIED_CHINESE)),
                 color = NightInk.muted,
-                style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.8.sp),
+                style = MaterialTheme.typography.bodyMedium,
             )
         }
 
@@ -216,7 +204,7 @@ internal fun HomeScreen(
                 MetricPill(
                     label = stringResource(R.string.home_spend_24h),
                     value = stringResource(R.string.home_money_format, money(expense24h)),
-                    accent = NightInk.rose,
+                    accent = BeerGold,
                     modifier = Modifier.weight(1f),
                 )
                 MetricPill(
@@ -230,8 +218,109 @@ internal fun HomeScreen(
             }
         }
 
+        item(key = "home-review-actions") {
+            NightCard(Modifier.fillMaxWidth()) {
+                NightSectionHeader(
+                    title = "快捷复盘",
+                    trailing = { TextButton(onOpenReviewHistory) { Text("历史") } },
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onOpenPhaseReview, modifier = Modifier.weight(1f)) { Text("阶段复盘") }
+                    OutlinedButton(
+                        onRunDailyReview,
+                        enabled = !manualReviewRunning,
+                        modifier = Modifier.weight(1f),
+                    ) { Text(if (manualReviewRunning) "复盘中" else "全天复盘") }
+                }
+            }
+        }
+
+        item(key = "home-tasks-heading") {
+            Column {
+                NightSectionHeader(
+                    title = stringResource(R.string.home_tasks_title),
+                    subtitle = null,
+                    trailing = {
+                        TextButton(
+                            onClick = {
+                                val copied = copyTodos(
+                                    context = context,
+                                    tasks = tasks,
+                                )
+                                onNotify(if (copied) copySuccess else copyEmpty)
+                            },
+                        ) {
+                            Text(
+                                text = stringResource(R.string.home_copy_todos),
+                                color = NightInk.work,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                    },
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !tomorrowSelected,
+                        onClick = { tomorrowSelected = false },
+                        label = { Text(stringResource(R.string.home_tasks_today)) },
+                    )
+                    FilterChip(
+                        selected = tomorrowSelected,
+                        onClick = { tomorrowSelected = true },
+                        label = { Text(stringResource(R.string.home_tasks_tomorrow)) },
+                    )
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { addingTodo = true }) { Text("新增待办") }
+                }
+            }
+        }
+
+        if (tasks.isEmpty()) {
+            item(key = "home-tasks-empty") {
+                EmptyHint(stringResource(R.string.home_tasks_empty))
+            }
+        } else {
+            val roots = tasks.filter { task -> task.parentId == null || tasks.none { it.id == task.parentId } }
+            items(roots, key = { "task-${it.id}" }) { todo ->
+                var expanded by rememberSaveable(todo.id) { mutableStateOf(false) }
+                val children = tasks.filter { it.parentId == todo.id }
+                TaskRow(
+                    todo = todo,
+                    onBreakdown = { breakingDownTodo = todo },
+                    onEdit = { editingTodo = todo },
+                    onNotify = onNotify,
+                    onToggle = { done ->
+                        runDbAction(
+                            scope = scope,
+                            success = if (done) todoDone else todoReopened,
+                            failure = failureMessage,
+                            onNotify = onNotify,
+                        ) {
+                            dao.setTodoStatus(todo.id, if (done) "DONE" else "ACTIVE")
+                        }
+                    },
+                )
+                if (children.isNotEmpty()) {
+                    TextButton(onClick = { expanded = !expanded }) {
+                        Text((if (expanded) "收起" else "展开") + "步骤 ${children.count { it.status == "DONE" }}/${children.size}")
+                    }
+                    if (expanded) children.forEach { child ->
+                        TaskRow(child, onEdit = { editingTodo = child }, onNotify = onNotify, onToggle = { done ->
+                            scope.launch {
+                                runCatching { dao.setTodoStatus(child.id, if (done) "DONE" else "ACTIVE") }
+                                    .onFailure { onNotify(failureMessage) }
+                            }
+                        })
+                    }
+                }
+                if (todo.transactionId != null) TextButton(onClick = {
+                    scope.launch { editingTransaction = dao.transaction(todo.transactionId) }
+                }) { Text("打开关联账单") }
+            }
+        }
+
         item(key = "home-inbox-heading") {
-            SectionHeading(
+            NightSectionHeader(
                 title = stringResource(R.string.home_inbox_title),
                 subtitle = stringResource(
                     R.string.home_inbox_meta,
@@ -276,129 +365,13 @@ internal fun HomeScreen(
                 PendingTodoCard(
                     todo = todo,
                     today = today,
-                    findMatch = { date -> dao.findReviewTodoMatch(todo.copy(date = date)) },
+                    dao = dao,
                     onEdit = { editingTodo = todo },
-                    onConfirm = { date ->
-                        scope.launch {
-                            val message = try {
-                                when (dao.confirmReviewTodo(todo.id, date)) {
-                                    1 -> todoConfirmed
-                                    -1 -> "所选日期已有相同待办"
-                                    else -> failureMessage
-                                }
-                            } catch (error: Exception) {
-                                if (error is kotlinx.coroutines.CancellationException) throw error
-                                failureMessage
-                            }
-                            onNotify(message)
-                        }
-                    },
-                    onIgnore = {
-                        runDbAction(
-                            scope = scope,
-                            success = todoIgnored,
-                            failure = failureMessage,
-                            onNotify = onNotify,
-                        ) {
-                            dao.setTodoStatus(todo.id, "IGNORED")
-                        }
-                    },
+                    onNotify = onNotify,
                 )
             }
         }
 
-        item(key = "home-tasks-heading") {
-            Column {
-                SectionHeading(
-                    title = stringResource(R.string.home_tasks_title),
-                    subtitle = null,
-                    trailing = {
-                        TextButton(
-                            onClick = {
-                                val copied = copyTodos(
-                                    context = context,
-                                    tasks = tasks,
-                                )
-                                onNotify(if (copied) copySuccess else copyEmpty)
-                            },
-                        ) {
-                            Text(
-                                text = stringResource(R.string.home_copy_todos),
-                                color = NightInk.work,
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                        }
-                    },
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = !tomorrowSelected,
-                        onClick = { tomorrowSelected = false },
-                        label = { Text(stringResource(R.string.home_tasks_today)) },
-                    )
-                    FilterChip(
-                        selected = tomorrowSelected,
-                        onClick = { tomorrowSelected = true },
-                        label = { Text(stringResource(R.string.home_tasks_tomorrow)) },
-                    )
-                }
-            }
-        }
-
-        if (tasks.isEmpty()) {
-            item(key = "home-tasks-empty") {
-                EmptyHint(stringResource(R.string.home_tasks_empty))
-            }
-        } else {
-            val roots = tasks.filter { task -> task.parentId == null || tasks.none { it.id == task.parentId } }
-            items(roots, key = { "task-${it.id}" }) { todo ->
-                var expanded by rememberSaveable(todo.id) { mutableStateOf(false) }
-                val children = tasks.filter { it.parentId == todo.id }
-                TaskRow(
-                    todo = todo,
-                    onBreakdown = { breakingDownTodo = todo },
-                    onToggle = { done ->
-                        runDbAction(
-                            scope = scope,
-                            success = if (done) todoDone else todoReopened,
-                            failure = failureMessage,
-                            onNotify = onNotify,
-                        ) {
-                            dao.setTodoStatus(todo.id, if (done) "DONE" else "ACTIVE")
-                        }
-                    },
-                )
-                if (children.isNotEmpty()) {
-                    TextButton(onClick = { expanded = !expanded }) {
-                        Text((if (expanded) "收起" else "展开") + "步骤 ${children.count { it.status == "DONE" }}/${children.size}")
-                    }
-                    if (expanded) children.forEach { child ->
-                        TaskRow(child, onBreakdown = { editingTodo = child }, onToggle = { done ->
-                            scope.launch {
-                                runCatching { dao.setTodoStatus(child.id, if (done) "DONE" else "ACTIVE") }
-                                    .onFailure { onNotify(failureMessage) }
-                            }
-                        })
-                    }
-                }
-                if (todo.transactionId != null) TextButton(onClick = {
-                    scope.launch { editingTransaction = dao.transaction(todo.transactionId) }
-                }) { Text("打开关联账单") }
-            }
-        }
-
-        item(key = "home-add-todo") {
-            TextButton(
-                onClick = { addingTodo = true },
-                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.home_add_todo),
-                    color = NightInk.rose,
-                    style = MaterialTheme.typography.labelLarge,
-                )
-            }
-        }
     }
 
     editingTransaction?.let { transaction ->
@@ -445,7 +418,7 @@ private fun ReviewFailureStrip(
     running: Boolean,
     onRetry: () -> Unit,
 ) {
-    NightbookCard(
+    NightCard(
         color = NightInk.warning.copy(alpha = 0.12f),
         borderColor = NightInk.warning.copy(alpha = 0.45f),
     ) {
@@ -487,43 +460,29 @@ private fun CharacterHero(
     bubbleText: String,
     onClick: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-        verticalAlignment = Alignment.Top,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(86.dp)
-                .background(NightInk.rose.copy(alpha = 0.13f), CircleShape)
-                .padding(4.dp)
-                .border(1.dp, NightInk.rose.copy(alpha = 0.78f), CircleShape),
+    NightCard(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Text(prefs.characterPersona.name, color = NightInk.rose, style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = bubbleText,
+                    color = NightInk.text,
+                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             NightbookSlotImage(
                 slot = ImageSlot.AVATAR,
                 prefs = prefs,
                 contentDescription = stringResource(R.string.avatar_description),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(CircleShape),
+                modifier = Modifier.size(78.dp).clip(RoundedCornerShape(14.dp)),
                 contentScale = ContentScale.Crop,
-            )
-        }
-        Spacer(Modifier.width(14.dp))
-        NightbookCard(modifier = Modifier.weight(1f)) {
-            Text(
-                text = stringResource(R.string.brand_character),
-                color = NightInk.rose,
-                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.5.sp),
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = bubbleText,
-                color = NightInk.text,
-                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
-                maxLines = 5,
-                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -536,62 +495,17 @@ private fun MetricPill(
     accent: Color,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(18.dp)
-    Surface(
-        color = NightInk.card,
-        shape = shape,
-        modifier = modifier.border(1.dp, accent.copy(alpha = 0.25f), shape),
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)) {
-            Text(
-                text = label,
-                color = NightInk.muted,
-                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
-            )
-            Spacer(Modifier.height(3.dp))
-            Text(
-                text = value,
-                color = accent,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-private fun SectionHeading(
-    title: String,
-    subtitle: String?,
-    trailing: (@Composable () -> Unit)? = null,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                color = NightInk.text,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    color = NightInk.muted,
-                    style = MaterialTheme.typography.labelSmall,
-                )
-            }
-        }
-        trailing?.invoke()
+    NightCard(modifier = modifier) {
+        Text(label, color = NightInk.muted, style = MaterialTheme.typography.labelMedium)
+        Spacer(Modifier.height(4.dp))
+        Text(value, color = accent, style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
 private fun EmptyHint(text: String) {
-    NightbookCard {
+    NightCard {
         Text(
             text = text,
             color = NightInk.muted,
@@ -609,7 +523,7 @@ private fun PendingTransactionCard(
 ) {
     val income = transaction.type == "INCOME"
     val accent = if (income) NightInk.work else NightInk.rose
-    NightbookCard {
+    NightCard {
         Column(modifier = Modifier.clickable(onClick = onEdit)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -667,28 +581,31 @@ private fun PendingTransactionCard(
 }
 
 @Composable
-private fun PendingTodoCard(
+internal fun PendingTodoCard(
     todo: TodoEntity,
     today: LocalDate,
-    findMatch: suspend (String) -> ReviewTodoMatcher.Match?,
+    dao: NightbookDao,
     onEdit: () -> Unit,
-    onConfirm: (String) -> Unit,
-    onIgnore: () -> Unit,
+    onNotify: (String) -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
+    val confirmed = stringResource(R.string.home_todo_confirmed)
+    val ignored = stringResource(R.string.home_todo_ignored)
+    val failure = stringResource(R.string.common_operation_failed)
     val accent = domainColor(todo.domain)
     var selectedDate by rememberSaveable(todo.id, todo.date) { mutableStateOf(todo.date) }
     var match by remember(todo, selectedDate) { mutableStateOf<ReviewTodoMatcher.Match?>(null) }
     var checked by remember(todo, selectedDate) { mutableStateOf(false) }
     LaunchedEffect(todo, selectedDate) {
         try {
-            match = findMatch(selectedDate)
+            match = dao.findReviewTodoMatch(todo.copy(date = selectedDate))
             checked = true
         } catch (error: Exception) {
             if (error is kotlinx.coroutines.CancellationException) throw error
             checked = true
         }
     }
-    NightbookCard {
+    NightCard(Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.clickable(onClick = onEdit)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 DomainTag(label = domainLabel(todo.domain), color = accent)
@@ -731,12 +648,31 @@ private fun PendingTodoCard(
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = onIgnore) {
+            TodoRowActions(todo, onNotify, showDate = false)
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = {
+                runDbAction(scope, ignored, failure, onNotify) { dao.setTodoStatus(todo.id, "IGNORED") }
+            }) {
                 Text(stringResource(R.string.home_ignore), color = NightInk.muted)
             }
             TextButton(
-                onClick = { onConfirm(selectedDate) },
+                onClick = {
+                    scope.launch {
+                        val message = try {
+                            when (dao.confirmReviewTodo(todo.id, selectedDate)) {
+                                1 -> confirmed
+                                -1 -> "所选日期已有相同待办"
+                                else -> failure
+                            }
+                        } catch (error: Exception) {
+                            if (error is kotlinx.coroutines.CancellationException) throw error
+                            failure
+                        }
+                        onNotify(message)
+                    }
+                },
                 enabled = selectedDate.isNotBlank() && checked && match?.duplicate != true,
             ) {
                 Text(stringResource(R.string.home_confirm), color = NightInk.healthy)
@@ -746,63 +682,51 @@ private fun PendingTodoCard(
 }
 
 @Composable
-private fun TaskRow(
+internal fun TaskRow(
     todo: TodoEntity,
-    onBreakdown: () -> Unit,
     onToggle: (Boolean) -> Unit,
+    onNotify: (String) -> Unit,
+    onEdit: () -> Unit,
+    onBreakdown: (() -> Unit)? = null,
 ) {
     val done = todo.status == "DONE"
     val accent = domainColor(todo.domain)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(NightInk.card.copy(alpha = 0.72f))
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Checkbox(
-            checked = done,
-            onCheckedChange = onToggle,
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = todo.title,
-                color = if (done) NightInk.muted else NightInk.text,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    textDecoration = if (done) TextDecoration.LineThrough else null,
-                ),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (!done && todo.firstStepHint.isNotBlank()) {
-                Spacer(Modifier.height(3.dp))
+    NightCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 8.dp, end = 10.dp, top = 8.dp, bottom = 4.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = done, onCheckedChange = onToggle)
+            Column(Modifier.weight(1f).clickable(onClick = onEdit)) {
                 Text(
-                    text = stringResource(R.string.todo_first_step, todo.firstStepHint),
-                    color = NightInk.muted,
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
+                    text = todo.title,
+                    color = if (done) NightInk.muted else NightInk.text,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        textDecoration = if (done) TextDecoration.LineThrough else null,
+                    ),
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (!done && todo.firstStepHint.isNotBlank()) {
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = stringResource(R.string.todo_first_step, todo.firstStepHint),
+                        color = NightInk.muted,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-            Spacer(Modifier.height(2.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                DomainTag(label = domainLabel(todo.domain), color = accent)
-                Spacer(Modifier.width(6.dp))
-                PriorityTag(priority = todo.priority)
+            if (!done && onBreakdown != null) {
+                TextButton(onClick = onBreakdown, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                    Text(stringResource(R.string.home_breakdown), style = MaterialTheme.typography.labelMedium)
+                }
             }
         }
-        if (!done) {
-            TextButton(
-                onClick = onBreakdown,
-                contentPadding = PaddingValues(horizontal = 4.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.home_breakdown),
-                    color = NightInk.life,
-                    style = MaterialTheme.typography.labelSmall,
-                )
-            }
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            DomainTag(label = domainLabel(todo.domain), color = accent)
+            Spacer(Modifier.width(6.dp))
+            PriorityTag(priority = todo.priority)
+            Spacer(Modifier.weight(1f))
+            TodoRowActions(todo, onNotify)
         }
     }
 }
@@ -823,17 +747,7 @@ private fun PriorityTag(priority: String) {
 
 @Composable
 private fun DomainTag(label: String, color: Color) {
-    val shape = RoundedCornerShape(50)
-    Text(
-        text = label,
-        color = color,
-        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.5.sp),
-        modifier = Modifier
-            .clip(shape)
-            .background(color.copy(alpha = 0.12f))
-            .border(1.dp, color.copy(alpha = 0.28f), shape)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
-    )
+    NightBadge(label, accent = color)
 }
 
 @Composable
@@ -1223,6 +1137,10 @@ internal fun TodoEditorDialog(
     val focusRequester = remember { FocusRequester() }
 
     var title by rememberSaveable(existing?.id) { mutableStateOf(existing?.title.orEmpty()) }
+    val today = rememberLocalClock().toLocalDate()
+    var selectedDate by rememberSaveable(existing?.id, date) {
+        mutableStateOf(existing?.date ?: date.ifBlank { today.toString() })
+    }
     var parent by remember { mutableStateOf<TodoEntity?>(null) }
     var linkedBill by remember { mutableStateOf<TransactionEntity?>(null) }
     var domain by rememberSaveable(existing?.id) {
@@ -1235,6 +1153,7 @@ internal fun TodoEditorDialog(
     val savedMessage = stringResource(if (existing == null) R.string.home_todo_saved else R.string.home_todo_updated)
     val failureMessage = stringResource(R.string.common_operation_failed)
     val deletedMessage = stringResource(R.string.home_todo_deleted)
+    var confirmDelete by rememberSaveable(existing?.id) { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()
@@ -1242,7 +1161,7 @@ internal fun TodoEditorDialog(
 
     AlertDialog(
         onDismissRequest = { if (!saving) onDismiss() },
-        containerColor = NightInk.card.copy(alpha = 1f),
+        containerColor = SurfaceElevated,
         title = {
             Text(
                 text = stringResource(
@@ -1273,6 +1192,8 @@ internal fun TodoEditorDialog(
                         .fillMaxWidth()
                         .focusRequester(focusRequester),
                 )
+                Spacer(Modifier.height(12.dp))
+                TodoDateChoices(today, selectedDate) { selectedDate = it }
                 Spacer(Modifier.height(14.dp))
                 Text(
                     text = stringResource(R.string.todo_dialog_domain_label),
@@ -1303,22 +1224,7 @@ internal fun TodoEditorDialog(
                 if (existing != null) {
                     Spacer(Modifier.height(12.dp))
                     TextButton(
-                        onClick = {
-                            saving = true
-                            scope.launch {
-                                val deleted = runCatching {
-                                    withContext(Dispatchers.IO) { dao.deleteTodo(existing.id) }
-                                }.isSuccess
-                                saving = false
-                                if (deleted) {
-                                    onNotify(deletedMessage)
-                                    onDismiss()
-                                } else {
-                                    onNotify(failureMessage)
-                                    saveFailed = true
-                                }
-                            }
-                        },
+                        onClick = { confirmDelete = true },
                         enabled = !saving,
                         contentPadding = PaddingValues(0.dp),
                     ) {
@@ -1346,7 +1252,7 @@ internal fun TodoEditorDialog(
                                             title = title.trim(),
                                             domain = domain,
                                             status = "ACTIVE",
-                                            date = date,
+                                            date = selectedDate,
                                         ),
                                     )
                                 } else {
@@ -1354,6 +1260,7 @@ internal fun TodoEditorDialog(
                                         existing.copy(
                                             title = title.trim(),
                                             domain = domain,
+                                            date = selectedDate,
                                         ),
                                     )
                                 }
@@ -1391,6 +1298,19 @@ internal fun TodoEditorDialog(
             }
         },
     )
+    if (confirmDelete && existing != null) {
+        DeleteConfirmationDialog(
+            title = "删除待办",
+            message = "删除「${existing.title}」及它的子步骤？",
+            onDismiss = { confirmDelete = false },
+            delete = { dao.deleteTodoWithChildren(existing.id) },
+            onDeleted = {
+                confirmDelete = false
+                onNotify(deletedMessage)
+                onDismiss()
+            },
+        )
+    }
     parent?.let { task ->
         TodoEditorDialog(task, task.date, task.domain, onDismiss = { parent = null }, onNotify = onNotify)
     }

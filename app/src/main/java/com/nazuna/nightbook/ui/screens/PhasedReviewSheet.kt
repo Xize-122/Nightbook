@@ -56,7 +56,6 @@ import androidx.compose.ui.unit.sp
 import com.nazuna.nightbook.R
 import com.nazuna.nightbook.data.AppPrefs
 import com.nazuna.nightbook.data.NightbookDatabase
-import com.nazuna.nightbook.data.PhasedReviewEntity
 import com.nazuna.nightbook.data.TableFileParser
 import com.nazuna.nightbook.data.TodoEntity
 import com.nazuna.nightbook.data.ReviewTodoMatcher
@@ -66,10 +65,9 @@ import com.nazuna.nightbook.review.LlmReviewClient
 import com.nazuna.nightbook.review.PhasedReviewResult
 import com.nazuna.nightbook.ui.ModelSelectorBar
 import com.nazuna.nightbook.ui.NightInk
-import com.nazuna.nightbook.ui.NightbookCard
+import com.nazuna.nightbook.ui.NightCard
 import com.nazuna.nightbook.ui.SectionKicker
 import com.nazuna.nightbook.ui.ThoughtDisclosure
-import com.nazuna.nightbook.ui.encodeTaskList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -172,13 +170,18 @@ internal fun PhasedReviewSheet(
 
     fun runReview() {
         if (loading) return
-        val range = resolveRange() ?: return
         val tableName = attachedTableName
         val tableMd = attachedTableMd
+        val range = if (tableMd == null) {
+            resolveRange() ?: return
+        } else {
+            val requestedAt = System.currentTimeMillis()
+            requestedAt to requestedAt
+        }
         loading = true
         result = null
         addedTasks = emptySet()
-        effectiveWindow = formatPhaseWindow(range.first, range.second, zone)
+        effectiveWindow = if (tableMd == null) formatPhaseWindow(range.first, range.second, zone) else null
         scope.launch {
             val outcome = runCatching {
                 LlmReviewClient.runPhasedReview(
@@ -186,6 +189,8 @@ internal fun PhasedReviewSheet(
                     startTime = range.first,
                     endTime = range.second,
                     attachedTableMd = tableMd,
+                    zone = zone,
+                    tableName = tableName,
                 )
             }
             outcome.onSuccess { review ->
@@ -193,18 +198,11 @@ internal fun PhasedReviewSheet(
                 val saved = runCatching {
                     withContext(Dispatchers.IO) {
                         dao.insertPhasedReview(
-                            PhasedReviewEntity(
-                                startMillis = range.first,
-                                endMillis = range.second,
-                                summary = review.summary,
-                                reasoningContent = review.reasoningContent,
-                                immediateTasks = encodeTaskList(review.immediateTasks),
-                                laterTasks = encodeTaskList(review.laterTasks),
-                                infoOnly = encodeTaskList(review.infoOnly),
-                                sources = review.sources,
+                            review.toEntity(
+                                start = range.first,
+                                end = range.second,
                                 modelId = prefs.activeModelId,
                                 createdAt = System.currentTimeMillis(),
-                                tableName = tableName,
                             ),
                         )
                     }
@@ -291,14 +289,9 @@ internal fun PhasedReviewSheet(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = stringResource(R.string.phase_title),
+                        text = if (attachedTableMd == null) stringResource(R.string.phase_title) else "工作表复盘",
                         color = NightInk.text,
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
-                    )
-                    Text(
-                        text = stringResource(R.string.phase_subtitle),
-                        color = NightInk.muted,
-                        style = MaterialTheme.typography.labelSmall,
                     )
                 }
                 TextButton(onClick = onClose) {
@@ -315,54 +308,51 @@ internal fun PhasedReviewSheet(
                         .weight(1f)
                         .verticalScroll(rememberScrollState()),
                 ) {
-                    Text(
-                        text = stringResource(R.string.phase_intro),
-                        color = NightInk.text,
-                        style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 24.sp),
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    ) {
-                        FilterChip(
-                            selected = rangeMode == PHASE_LAST_2H,
-                            onClick = { rangeMode = PHASE_LAST_2H },
-                            label = { Text(stringResource(R.string.phase_range_2h)) },
-                        )
-                        FilterChip(
-                            selected = rangeMode == PHASE_MORNING,
-                            onClick = { rangeMode = PHASE_MORNING },
-                            label = { Text(stringResource(R.string.phase_range_morning)) },
-                        )
-                        FilterChip(
-                            selected = rangeMode == PHASE_TODAY,
-                            onClick = { rangeMode = PHASE_TODAY },
-                            label = { Text(stringResource(R.string.phase_range_today)) },
-                        )
-                        FilterChip(
-                            selected = rangeMode == PHASE_CUSTOM,
-                            onClick = { rangeMode = PHASE_CUSTOM },
-                            label = { Text(stringResource(R.string.phase_range_custom)) },
-                        )
-                    }
-                    if (rangeMode == PHASE_CUSTOM) {
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = customStart,
-                            onValueChange = { customStart = it.take(20) },
-                            label = { Text(stringResource(R.string.phase_custom_start)) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        OutlinedTextField(
-                            value = customEnd,
-                            onValueChange = { customEnd = it.take(20) },
-                            label = { Text(stringResource(R.string.phase_custom_end)) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                    if (attachedTableMd == null) NightCard(Modifier.fillMaxWidth()) {
+                        Text("复盘时段", color = NightInk.text, style = MaterialTheme.typography.titleMedium)
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            FilterChip(
+                                selected = rangeMode == PHASE_LAST_2H,
+                                onClick = { rangeMode = PHASE_LAST_2H },
+                                label = { Text(stringResource(R.string.phase_range_2h)) },
+                            )
+                            FilterChip(
+                                selected = rangeMode == PHASE_MORNING,
+                                onClick = { rangeMode = PHASE_MORNING },
+                                label = { Text(stringResource(R.string.phase_range_morning)) },
+                            )
+                            FilterChip(
+                                selected = rangeMode == PHASE_TODAY,
+                                onClick = { rangeMode = PHASE_TODAY },
+                                label = { Text(stringResource(R.string.phase_range_today)) },
+                            )
+                            FilterChip(
+                                selected = rangeMode == PHASE_CUSTOM,
+                                onClick = { rangeMode = PHASE_CUSTOM },
+                                label = { Text(stringResource(R.string.phase_range_custom)) },
+                            )
+                        }
+                        if (rangeMode == PHASE_CUSTOM) {
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = customStart,
+                                onValueChange = { customStart = it.take(20) },
+                                label = { Text(stringResource(R.string.phase_custom_start)) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedTextField(
+                                value = customEnd,
+                                onValueChange = { customEnd = it.take(20) },
+                                label = { Text(stringResource(R.string.phase_custom_end)) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
                     Spacer(Modifier.height(12.dp))
                     if (attachedTableName != null) {
@@ -415,7 +405,7 @@ internal fun PhasedReviewSheet(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
                     ) {
-                        Text(stringResource(R.string.phase_start))
+                        Text(if (attachedTableMd == null) stringResource(R.string.phase_start) else "开始工作表复盘")
                     }
                     if (loading) {
                         Spacer(Modifier.height(18.dp))
@@ -510,7 +500,7 @@ private fun <T> PhaseColumn(
     added: Set<T> = emptySet(),
     onAdd: ((T) -> Unit)? = null,
 ) {
-    NightbookCard {
+    NightCard {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,

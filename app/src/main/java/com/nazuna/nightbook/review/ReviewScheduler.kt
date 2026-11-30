@@ -38,8 +38,10 @@ object ReviewScheduler {
         val app = context.applicationContext
         val prefs = AppPrefs(app)
         try {
-            runCatching { NightWatchService.start(app) }
-                .onFailure { Log.w(TAG, "Unable to ensure watch service for review", it) }
+            if (table == null) {
+                runCatching { NightWatchService.start(app) }
+                    .onFailure { Log.w(TAG, "Unable to ensure watch service for review", it) }
+            }
             runCatching { NazunaNotifier.refresh(app, NazunaStatus.Reviewing) }
                 .onFailure { Log.w(TAG, "Unable to show reviewing notification", it) }
 
@@ -58,7 +60,8 @@ object ReviewScheduler {
                     runCatching {
                         NazunaNotifier.refresh(
                             app,
-                            NazunaStatus.ReviewComplete(outcome.totalExpense),
+                            if (table == null) NazunaStatus.ReviewComplete(outcome.totalExpense)
+                            else NazunaStatus.AutoSummary("工作表复盘已保存，可在漫游笔记查看。"),
                         )
                     }.onFailure {
                         Log.w(TAG, "Unable to show review-complete notification", it)

@@ -10,7 +10,7 @@ import java.time.LocalDate
 /** Whitelisted user tables only. Photos, device-specific screenshot URIs and credentials are local. */
 object PortableBackup {
     private val tables = listOf("notif_logs", "transactions", "todos", "daily_reviews",
-        "chat_messages", "monthly_stats", "phased_reviews", "summary_windows")
+        "chat_messages", "monthly_stats", "phased_reviews", "summary_windows", "dual_profile_entries")
     private const val FORMAT = "nightbook-backup"
 
     suspend fun export(database: NightbookDatabase, prefs: AppPrefs): String = database.withTransaction {
@@ -60,9 +60,11 @@ object PortableBackup {
         val last = root.getLong("summaryLastSuccess").also { require(it in 0..(now + 86_400_000)) }
         database.withTransaction {
             val db = database.openHelper.writableDatabase
-            val decoded = tables.associateWith { table -> decodeRows(db, table, payload.getJSONArray(table)) }
+            // Older v2 exports do not contain profiles. Preserve local entries when restoring one.
+            val restoreTables = tables.filter { it != "dual_profile_entries" || payload.has(it) }
+            val decoded = restoreTables.associateWith { table -> decodeRows(db, table, payload.getJSONArray(table)) }
             db.execSQL("DELETE FROM screenshot_inbox WHERE state LIKE 'SAVED:%'")
-            for (table in tables.asReversed()) db.execSQL("DELETE FROM $table")
+            for (table in restoreTables.asReversed()) db.execSQL("DELETE FROM $table")
             for ((table, data) in decoded) {
                 val placeholders = data.columns.joinToString(",") { "?" }
                 val fields = data.columns.joinToString(",")
@@ -84,10 +86,14 @@ object PortableBackup {
         }
         val rows = (0 until data.length()).map { rowIndex ->
             val row = data.getJSONObject(rowIndex)
+            if (table == "phased_reviews") {
+                require(ReviewMode.entries.any { it.name == valueForColumn(table, row, "reviewMode") })
+            }
+            if (table == "dual_profile_entries") {
+                require(ProfileSide.entries.any { it.name == row.getString("profileSide") })
+            }
             types.map { (name, type) ->
-                val value = if (table == "todos" && name == "similarityNote" ||
-                    table == "phased_reviews" && name == "tableName"
-                ) row.opt(name) ?: JSONObject.NULL else row.get(name)
+                val value = valueForColumn(table, row, name)
                 when {
                     value === JSONObject.NULL && !type.second -> null
                     type.first == "INTEGER" && value is Number && value.toLong().toDouble() == value.toDouble() -> value.toLong()
@@ -106,6 +112,18 @@ object PortableBackup {
             }.toTypedArray<Any?>()
         }
         return TableData(types.keys.toList(), rows)
+    }
+
+    private fun valueForColumn(table: String, row: JSONObject, column: String): Any {
+        if (row.has(column)) return row.get(column)
+        return when {
+            table == "todos" && column == "similarityNote" -> JSONObject.NULL
+            table == "phased_reviews" && column == "tableName" -> JSONObject.NULL
+            table == "phased_reviews" && column == "reviewMode" ->
+                if ((row.opt("tableName") as? String)?.isNotBlank() == true) "WORKBOOK" else "PHASED"
+            table in setOf("daily_reviews", "phased_reviews") && column in setOf("title", "userNote") -> ""
+            else -> row.get(column)
+        }
     }
 
     private fun checkLinks(db: SupportSQLiteDatabase) {

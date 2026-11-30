@@ -1,7 +1,8 @@
 # APK 清单
 
-当前交付版为 `Nightbook-v0.4.1.1-debug.apk`（versionCode 13）。
+当前交付版为 `Nightbook-v0.4.5-debug.apk`（versionCode 15）。
 
+- `artifacts/apk/Nightbook-v0.4.5-debug.apk` · 17,750,523 字节 · `eb43ba92b0897076e24bac1ee0ce580f9b3fb02a9af69724a6b44826d0a3530b`
 - `artifacts/apk/Nightbook-v0.4.1.1-debug.apk` · 10,520,971 字节 · `a737f1a5e6d1ba13fef26bd0eefe8fb5b90efa17f1ea488d279d2f6f8f383873`
 - `artifacts/apk/Nightbook-v0.4.1-debug.apk` · 10,520,971 字节 · `28679994cb4852988210112d44d76a895c24c8e9d4df563a2b6faba1a4b3f2b7`
 - `artifacts/apk/Nightbook-v0.4.0-debug.apk` · 10,828,171 字节 · `65683dbdb8d0ee84092d99c5d152ca5af3b2d0a6dc51dccea1f3503696e01471`

@@ -84,7 +84,7 @@ internal fun ExpandableActionMenu(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
-                .padding(end = 20.dp, bottom = 98.dp),
+                .padding(end = 16.dp, bottom = 78.dp),
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {

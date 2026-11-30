@@ -45,6 +45,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -52,15 +53,17 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -90,6 +93,7 @@ import com.nazuna.nightbook.data.BiweeklyManager
 import com.nazuna.nightbook.data.CleanupCounts
 import com.nazuna.nightbook.data.ImageSlot
 import com.nazuna.nightbook.data.PortableBackup
+import com.nazuna.nightbook.data.ProfileSide
 import com.nazuna.nightbook.data.NightbookDatabase
 import com.nazuna.nightbook.data.TomorrowOverride
 import com.nazuna.nightbook.review.HolidayCalendar
@@ -98,9 +102,17 @@ import com.nazuna.nightbook.review.PhoneStatsCollector
 import com.nazuna.nightbook.review.AiMessageFilter
 import com.nazuna.nightbook.review.SummaryScheduler
 import com.nazuna.nightbook.service.NightNotificationListener
+import com.nazuna.nightbook.ui.BeerGold
+import com.nazuna.nightbook.ui.BgObsidian
+import com.nazuna.nightbook.ui.MintStatus
+import com.nazuna.nightbook.ui.NazunaViolet
+import com.nazuna.nightbook.ui.NightBadge
 import com.nazuna.nightbook.ui.NightInk
-import com.nazuna.nightbook.ui.NightbookCard
+import com.nazuna.nightbook.ui.NightCard
+import com.nazuna.nightbook.ui.NightSectionHeader
 import com.nazuna.nightbook.ui.NightbookSlotImage
+import com.nazuna.nightbook.ui.TextSecondary
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -114,18 +126,20 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private enum class SettingsPage(@StringRes val label: Int) {
-    CAPTURE(R.string.settings_page_capture),
-    MODELS(R.string.settings_page_models),
-    REVIEWS(R.string.settings_page_reviews),
     APPEARANCE(R.string.settings_page_appearance),
+    REVIEWS(R.string.settings_page_reviews),
+    MODELS(R.string.settings_page_models),
+    CAPTURE(R.string.settings_page_capture),
     DATA(R.string.settings_page_data),
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SettingsScreen(
     permissionRefreshTick: Int,
     onNotify: (String) -> Unit,
     onArtChanged: () -> Unit,
+    onOpenScreenshotInbox: () -> Unit,
 ) {
     val context = LocalContext.current
     val appContext = context.applicationContext
@@ -133,6 +147,11 @@ internal fun SettingsScreen(
     val database = remember(appContext) { NightbookDatabase.get(appContext) }
     val dao = database.dao()
     val scope = rememberCoroutineScope()
+    var persona by remember(prefs) { mutableStateOf(prefs.characterPersona) }
+    val userProfiles by remember(dao) { dao.observeDualProfileEntries(ProfileSide.USER.name) }
+        .collectAsState(initial = emptyList())
+    val characterProfiles by remember(dao) { dao.observeDualProfileEntries(ProfileSide.CHARACTER.name) }
+        .collectAsState(initial = emptyList())
 
     var listenerEnabled by remember { mutableStateOf(isNotificationListenerEnabled(context)) }
     var usageEnabled by remember { mutableStateOf(PhoneStatsCollector.hasUsageAccess(context)) }
@@ -526,8 +545,8 @@ internal fun SettingsScreen(
 
     fun LazyListScope.captureSettings() {
         item(key = "settings-notification-recovery") {
-            NightbookCard {
-                Text("截图记账提醒", color = NightInk.text)
+            NightCard {
+                NightSectionHeader("截图收件箱")
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     listOf("PROMPT" to "每次提示", "SILENT" to "静默收集", "OFF" to "关闭").forEach { (mode, name) ->
                         FilterChip(screenshotMode == mode, {
@@ -536,17 +555,23 @@ internal fun SettingsScreen(
                         }, { Text(name) })
                     }
                 }
+                TextButton(onClick = onOpenScreenshotInbox) { Text("查看待确认截图") }
+            }
+        }
+        item(key = "settings-exclusion-retention") {
+            NightCard(Modifier.fillMaxWidth()) {
+                NightSectionHeader("最近排除", subtitle = "已排除的通知保留 48 小时，可在清理前恢复。")
                 TextButton(onClick = { excludedVisible = true }) { Text("最近排除 · 可恢复 48 小时") }
             }
         }
         item(key = "settings-permissions-heading") {
-            SectionLabel(
+            NightSectionHeader(
                 title = stringResource(R.string.settings_permissions_title),
                 subtitle = stringResource(R.string.settings_permissions_hint),
             )
         }
         item(key = "settings-permissions") {
-            NightbookCard(contentPadding = PaddingValues(vertical = 4.dp)) {
+            NightCard(contentPadding = PaddingValues(vertical = 4.dp)) {
                 PermissionRow(
                     title = stringResource(R.string.permission_listener),
                     description = if (listenerEnabled && !listenerConnected) {
@@ -685,13 +710,13 @@ internal fun SettingsScreen(
         }
 
         item(key = "settings-whitelist-heading") {
-            SectionLabel(
+            NightSectionHeader(
                 title = stringResource(R.string.settings_whitelist_title),
                 subtitle = stringResource(R.string.settings_whitelist_hint),
             )
         }
         item(key = "settings-whitelist") {
-            NightbookCard {
+            NightCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -717,7 +742,7 @@ internal fun SettingsScreen(
         }
 
         item(key = "settings-ai-filter-heading") {
-            SectionLabel(
+            NightSectionHeader(
                 title = stringResource(R.string.settings_ai_filter_title),
                 subtitle = stringResource(R.string.settings_ai_filter_hint),
             )
@@ -737,7 +762,7 @@ internal fun SettingsScreen(
                     prefs.lastMessageFilterKept,
                 )
             }
-            NightbookCard {
+            NightCard {
                 Text(
                     text = stringResource(R.string.settings_ai_filter_body),
                     color = NightInk.muted,
@@ -839,13 +864,13 @@ internal fun SettingsScreen(
 
     fun LazyListScope.modelSettings() {
         item(key = "settings-ai-heading") {
-            SectionLabel(
+            NightSectionHeader(
                 title = stringResource(R.string.settings_ai_title),
                 subtitle = stringResource(R.string.settings_ai_hint),
             )
         }
         item(key = "settings-ai") {
-            NightbookCard {
+            NightCard {
                 OutlinedTextField(
                     value = baseUrl,
                     onValueChange = {
@@ -1047,7 +1072,7 @@ internal fun SettingsScreen(
         }
 
         item(key = "settings-billing-heading") {
-            SectionLabel(
+            NightSectionHeader(
                 title = stringResource(R.string.settings_billing_title),
                 subtitle = stringResource(R.string.settings_billing_hint),
             )
@@ -1062,7 +1087,7 @@ internal fun SettingsScreen(
             }
             val budget = prefs.monthlyBudgetYuan
             val progress = if (budget > 0.0) (spent / budget).toFloat().coerceIn(0f, 1f) else 0f
-            NightbookCard {
+            NightCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -1156,8 +1181,30 @@ internal fun SettingsScreen(
     }
 
     fun LazyListScope.reviewSettings() {
+        item(key = "settings-schedule-health") {
+            ScheduleHealthSettings(permissionsChanged = permissionRefreshTick, onNotify = onNotify)
+        }
+        item(key = "settings-auto-summary") {
+            SummaryPlanEditor(plan, prefs.lastAutoSummaryMillis, onSave = {
+                prefs.summaryPlan = it
+                plan = it
+                SummaryScheduler.scheduleNext(appContext)
+                onNotify("已保存总结计划")
+            }, onCatchUp = {
+                com.nazuna.nightbook.service.NightWatchService.startAutoSummary(appContext)
+                onNotify("正在处理到期窗口")
+            })
+        }
+        item(key = "settings-review-sources") {
+            NightCard(Modifier.fillMaxWidth()) {
+                NightSectionHeader("复盘取数")
+                Spacer(Modifier.height(6.dp))
+                Text("工作表复盘独立分析文件内容。阶段与全天复盘会在发送前去除重复、系统和媒体类噪音。",
+                    color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+            }
+        }
         item(key = "settings-workday") {
-            NightbookCard {
+            NightCard {
                 Text(text = "内置节假日表覆盖 ${HolidayCalendar.coverage}，其他年份按周一至周五判断。", color = NightInk.muted)
                 Text(
                     text = stringResource(R.string.settings_tomorrow_override),
@@ -1220,29 +1267,18 @@ internal fun SettingsScreen(
             }
         }
 
-        item(key = "settings-auto-summary") {
-            SummaryPlanEditor(plan, prefs.lastAutoSummaryMillis, onSave = {
-                prefs.summaryPlan = it
-                plan = it
-                SummaryScheduler.scheduleNext(appContext)
-                onNotify("已保存总结计划")
-            }, onCatchUp = {
-                com.nazuna.nightbook.service.NightWatchService.startAutoSummary(appContext)
-                onNotify("正在处理到期窗口")
-            })
-        }
     }
 
     fun LazyListScope.appearanceSettings() {
         item(key = "settings-art-heading") {
-            SectionLabel(
+            NightSectionHeader(
                 title = stringResource(R.string.settings_art_title),
                 subtitle = stringResource(R.string.settings_art_hint),
             )
         }
         item(key = "settings-art") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                NightbookCard {
+                NightCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         NightbookSlotImage(
                             slot = ImageSlot.AVATAR,
@@ -1298,7 +1334,7 @@ internal fun SettingsScreen(
                         }
                     }
                 }
-                NightbookCard {
+                NightCard {
                     Column {
                         NightbookSlotImage(
                             slot = ImageSlot.BACKGROUND,
@@ -1356,7 +1392,7 @@ internal fun SettingsScreen(
         }
 
         item(key = "settings-persona-kernel") {
-            NightbookCard {
+            NightCard {
                 Text(
                     text = stringResource(R.string.settings_persona_kernel_title),
                     color = NightInk.rose,
@@ -1378,13 +1414,13 @@ internal fun SettingsScreen(
         }
 
         item(key = "settings-profiles-heading") {
-            SectionLabel(
+            NightSectionHeader(
                 title = stringResource(R.string.settings_profiles_title),
                 subtitle = stringResource(R.string.settings_profiles_hint),
             )
         }
         item(key = "settings-profiles") {
-            NightbookCard {
+            NightCard {
                 OutlinedTextField(
                     value = customQuotes,
                     onValueChange = { customQuotes = it.take(4_000) },
@@ -1424,15 +1460,54 @@ internal fun SettingsScreen(
         }
     }
 
+    fun LazyListScope.roleSettings() {
+        item(key = "settings-launcher-icon") {
+            LauncherIconSettings(permissionRefreshTick, onNotify)
+        }
+        item(key = "settings-character-persona") {
+            CharacterPersonaSettings(persona) {
+                prefs.characterPersona = it
+                persona = prefs.characterPersona
+                onNotify("角色人设已保存。")
+            }
+        }
+        item(key = "settings-dual-profile") {
+            DualProfileSettings(dao, userProfiles, characterProfiles, onNotify)
+        }
+        appearanceSettings()
+        item(key = "settings-live-profile-preview") {
+            LiveProfilePreview(persona, userProfiles + characterProfiles)
+        }
+    }
+
     fun LazyListScope.dataSettings() {
+        item(key = "settings-version") {
+            val version = remember(context) {
+                context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.4.5"
+            }
+            val databaseStatus by produceState("正在检查数据库…", database) {
+                value = try {
+                    val schema = withContext(Dispatchers.IO) { database.openHelper.readableDatabase.version }
+                    "Room v$schema · 可读取"
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    "数据库暂不可读取"
+                }
+            }
+            NightCard(Modifier.fillMaxWidth()) {
+                NightSectionHeader("版本与存储", subtitle = "Nightbook $version",
+                    trailing = { NightBadge(databaseStatus, accent = if (databaseStatus.endsWith("· 可读取")) MintStatus else BeerGold) })
+            }
+        }
         item(key = "settings-cleanup-heading") {
-            SectionLabel(
+            NightSectionHeader(
                 title = stringResource(R.string.settings_cleanup_title),
                 subtitle = stringResource(R.string.settings_cleanup_hint),
             )
         }
         item(key = "settings-cleanup") {
-            NightbookCard {
+            NightCard {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     TextButton(onClick = { setCleanupStart(1) }) {
                         Text(stringResource(R.string.settings_cleanup_24h), color = NightInk.work)
@@ -1499,13 +1574,13 @@ internal fun SettingsScreen(
         }
 
         item(key = "settings-backup-heading") {
-            SectionLabel(
+            NightSectionHeader(
                 title = stringResource(R.string.settings_backup_title),
                 subtitle = stringResource(R.string.settings_backup_hint),
             )
         }
         item(key = "settings-backup") {
-            NightbookCard {
+            NightCard {
                 Text(
                     text = stringResource(R.string.settings_backup_scope),
                     color = NightInk.muted,
@@ -1542,23 +1617,15 @@ internal fun SettingsScreen(
     }
 
     val focusManager = LocalFocusManager.current
-    var page by rememberSaveable { mutableStateOf(SettingsPage.CAPTURE) }
+    var page by rememberSaveable { mutableStateOf(SettingsPage.APPEARANCE) }
     if (excludedVisible) ExcludedNotificationsDialog(dao, onDismiss = { excludedVisible = false })
     val pageStates = rememberSaveableStateHolder()
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Text(
-            text = stringResource(R.string.tab_settings),
-            modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 8.dp),
-            color = NightInk.text,
-            style = MaterialTheme.typography.headlineMedium.copy(
-                fontWeight = FontWeight.Light,
-                letterSpacing = 2.sp,
-            ),
-        )
-        TabRow(
+    Column(Modifier.fillMaxSize()) {
+        ScrollableTabRow(
             selectedTabIndex = page.ordinal,
-            containerColor = NightInk.midnight,
-            contentColor = NightInk.rose,
+            edgePadding = 12.dp,
+            containerColor = BgObsidian,
+            contentColor = NazunaViolet,
         ) {
             SettingsPage.entries.forEach { tab ->
                 Tab(
@@ -1569,7 +1636,7 @@ internal fun SettingsScreen(
                             page = tab
                         }
                     },
-                    selectedContentColor = NightInk.rose,
+                    selectedContentColor = NazunaViolet,
                     unselectedContentColor = NightInk.muted,
                     text = { Text(stringResource(tab.label), maxLines = 1) },
                 )
@@ -1577,15 +1644,15 @@ internal fun SettingsScreen(
         }
         pageStates.SaveableStateProvider(page.name) {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 132.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 92.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 when (page) {
                     SettingsPage.CAPTURE -> captureSettings()
                     SettingsPage.MODELS -> modelSettings()
                     SettingsPage.REVIEWS -> reviewSettings()
-                    SettingsPage.APPEARANCE -> appearanceSettings()
+                    SettingsPage.APPEARANCE -> roleSettings()
                     SettingsPage.DATA -> dataSettings()
                 }
             }
@@ -1738,23 +1805,6 @@ private fun hasPhotoReadPermission(context: Context): Boolean = when {
     else ->
         context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) ==
             PackageManager.PERMISSION_GRANTED
-}
-
-@Composable
-private fun SectionLabel(title: String, subtitle: String) {
-    Column {
-        Text(
-            text = title,
-            color = NightInk.text,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = subtitle,
-            color = NightInk.muted,
-            style = MaterialTheme.typography.labelSmall,
-        )
-    }
 }
 
 @Composable
@@ -2042,3 +2092,34 @@ private fun openBatterySettings(context: Context): Boolean =
         context,
         Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
     )
+
+@Composable
+private fun ScheduleHealthSettings(permissionsChanged: Int, onNotify: (String) -> Unit) {
+    val context = LocalContext.current
+    val health = remember(context, permissionsChanged) { SummaryScheduler.diagnoseScheduleHealth(context) }
+    NightCard(Modifier.fillMaxWidth()) {
+        NightSectionHeader(
+            title = "调度健康",
+            trailing = { NightBadge(if (health.healthy) "正常" else "需检查", accent = if (health.healthy) MintStatus else BeerGold) },
+        )
+        Spacer(Modifier.height(10.dp))
+        Text(if (health.exactAlarmsAllowed) "精确闹钟 · 已允许" else "精确闹钟 · 待授权",
+            color = if (health.exactAlarmsAllowed) MintStatus else BeerGold, style = MaterialTheme.typography.bodyMedium)
+        Text(if (health.batteryOptimizationIgnored) "电池优化 · 已豁免" else "电池优化 · 可能延迟复盘",
+            color = if (health.batteryOptimizationIgnored) MintStatus else BeerGold, style = MaterialTheme.typography.bodyMedium)
+        if (!health.healthy) Row(Modifier.horizontalScroll(rememberScrollState())) {
+            if (!health.exactAlarmsAllowed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                TextButton(onClick = {
+                    val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                        Uri.fromParts("package", context.packageName, null))
+                    if (!openSettingsIntent(context, intent)) onNotify("无法打开精确闹钟设置。")
+                }) { Text("精确闹钟设置") }
+            }
+            if (!health.batteryOptimizationIgnored) {
+                TextButton(onClick = {
+                    if (!openBatterySettings(context)) onNotify("无法打开电池优化设置。")
+                }) { Text("电池优化设置") }
+            }
+        }
+    }
+}

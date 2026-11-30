@@ -5,17 +5,17 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 
-/**
- * Receives the wall-clock checkpoint and queues background work. The retry alarm is armed
- * first so stopping the job cannot lose an unprocessed checkpoint.
- */
+/** Queues the checkpoint and keeps a watchdog alarm for any unfinished window. */
 class SummaryAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != SummaryScheduler.ACTION_RUN_SUMMARY) return
         val app = context.applicationContext
-        SummaryScheduler.scheduleNext(app, startFailed = true)
-        runCatching { check(SummaryJobService.enqueue(app)) }
+        val queued = runCatching { check(SummaryJobService.enqueue(app)) }
             .onFailure { Log.w(TAG, "Unable to enqueue summary job", it) }
+            .isSuccess
+        val pending = goAsync()
+        SummaryScheduler.scheduleNext(app, startFailed = !queued, jobQueued = queued)
+            .invokeOnCompletion { pending.finish() }
     }
 
     private companion object {

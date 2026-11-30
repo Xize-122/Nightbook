@@ -164,6 +164,10 @@ object TableFileParser {
         if (!hasData) throw IOException(
             warnings.joinToString("；").ifBlank { "XLSX 中没有可读取的非空单元格" },
         )
+        val omittedNotices = warnings.distinct().filterNot { it in output }
+        if (omittedNotices.isNotEmpty()) {
+            appendSection(output, omittedNotices.joinToString("\n") { "> $it。" })
+        }
         return ParsedTable(
             markdown = output.toString(),
             sourceName = sourceName,

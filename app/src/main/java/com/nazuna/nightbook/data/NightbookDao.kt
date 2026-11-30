@@ -235,6 +235,29 @@ abstract class NightbookDao {
         return removeTodo(id)
     }
 
+    @Query(
+        """
+        DELETE FROM todos WHERE id != :parentId AND id IN (
+            WITH RECURSIVE successors(id) AS (
+                SELECT id FROM todos WHERE parentId = :parentId
+                UNION
+                SELECT todos.id FROM todos JOIN successors ON todos.parentId = successors.id
+            )
+            SELECT id FROM successors
+        )
+        """,
+    )
+    abstract suspend fun deleteChildTodos(parentId: Long): Int
+
+    @Transaction
+    open suspend fun deleteTodoWithChildren(id: Long): Int {
+        deleteChildTodos(id)
+        return removeTodo(id)
+    }
+
+    @Query("UPDATE todos SET date = :newDate WHERE id = :id")
+    abstract suspend fun rescheduleTodo(id: Long, newDate: String): Int
+
     @Query("UPDATE todos SET status = :status, completedAt = CASE WHEN :status = 'DONE' THEN COALESCE(completedAt, :now) ELSE NULL END WHERE id = :id")
     abstract suspend fun setTodoStatus(id: Long, status: String, now: Long = System.currentTimeMillis()): Int
 
@@ -259,6 +282,8 @@ abstract class NightbookDao {
 
     @Query("SELECT * FROM todos WHERE date = :date ORDER BY id")
     abstract fun observeTodos(date: String): Flow<List<TodoEntity>>
+
+    fun observeTodosByDate(date: String): Flow<List<TodoEntity>> = observeTodos(date)
 
     @Query("SELECT * FROM todos WHERE status = 'PENDING' ORDER BY date, id")
     abstract fun observePendingTodos(): Flow<List<TodoEntity>>
@@ -351,8 +376,11 @@ abstract class NightbookDao {
         return true
     }
 
-    @Query("SELECT * FROM summary_windows WHERE state IN ('PENDING', 'RETRY') AND endMillis <= :now")
-    abstract suspend fun unfinishedSummaryWindows(now: Long): List<SummaryWindowEntity>
+    @Query(
+        "SELECT * FROM summary_windows WHERE endMillis <= :until " +
+            "AND (endMillis > :cursor OR state IN ('PENDING', 'RETRY'))",
+    )
+    internal abstract suspend fun summaryWindowsForScheduling(cursor: Long, until: Long): List<SummaryWindowEntity>
 
     @Query("SELECT * FROM summary_windows WHERE id = :id")
     abstract suspend fun summaryWindow(id: String): SummaryWindowEntity?
@@ -405,6 +433,16 @@ abstract class NightbookDao {
 
     @Query("DELETE FROM daily_reviews WHERE date = :date")
     abstract suspend fun deleteDailyReview(date: String): Int
+
+    @Query("UPDATE daily_reviews SET title = :title, userNote = :userNote WHERE date = :date")
+    abstract suspend fun updateDailyReviewMeta(date: String, title: String, userNote: String): Int
+
+    @Query(
+        "SELECT * FROM daily_reviews " +
+            "WHERE instr(lower(title || ' ' || userNote || ' ' || summary), lower(trim(:keyword))) > 0 " +
+            "ORDER BY createdAt DESC, date DESC LIMIT :limit",
+    )
+    abstract fun observeFilteredDailyReviews(keyword: String, limit: Int): Flow<List<DailyReviewEntity>>
 
     @Query("SELECT * FROM daily_reviews WHERE date = :date")
     abstract suspend fun dailyReview(date: String): DailyReviewEntity?
@@ -490,7 +528,37 @@ abstract class NightbookDao {
     // ----- Phased reviews -----
 
     @Insert
-    abstract suspend fun insertPhasedReview(row: PhasedReviewEntity): Long
+    protected abstract suspend fun insertPhasedReviewRow(row: PhasedReviewEntity): Long
+
+    suspend fun insertPhasedReview(row: PhasedReviewEntity): Long {
+        require(ReviewMode.entries.any { it.name == row.reviewMode })
+        val review = if (row.reviewMode == "PHASED" && !row.tableName.isNullOrBlank()) {
+            row.copy(reviewMode = "WORKBOOK")
+        } else row
+        return insertPhasedReviewRow(review)
+    }
+
+    @Query("DELETE FROM phased_reviews WHERE id = :id")
+    abstract suspend fun deletePhasedReview(id: Long): Int
+
+    @Query("UPDATE summary_windows SET reviewId = NULL WHERE reviewId = :reviewId")
+    abstract suspend fun detachSummaryWindowReview(reviewId: Long): Int
+
+    @Transaction
+    open suspend fun deletePhasedReviewCleanly(id: Long): Int {
+        detachSummaryWindowReview(id)
+        return deletePhasedReview(id)
+    }
+
+    @Query("UPDATE phased_reviews SET title = :title, userNote = :userNote WHERE id = :id")
+    abstract suspend fun updatePhasedReviewMeta(id: Long, title: String, userNote: String): Int
+
+    @Query(
+        "SELECT * FROM phased_reviews WHERE (:mode IN ('', 'ALL') OR reviewMode = :mode) " +
+            "AND instr(lower(title || ' ' || userNote || ' ' || coalesce(tableName, '') || ' ' || summary), " +
+            "lower(trim(:keyword))) > 0 ORDER BY createdAt DESC, id DESC LIMIT :limit",
+    )
+    abstract fun observeFilteredPhasedReviews(mode: String, keyword: String, limit: Int): Flow<List<PhasedReviewEntity>>
 
     @Query("SELECT * FROM phased_reviews ORDER BY createdAt DESC LIMIT :limit")
     abstract fun observePhasedReviews(limit: Int = 30): Flow<List<PhasedReviewEntity>>
@@ -504,8 +572,43 @@ abstract class NightbookDao {
     )
     abstract suspend fun countPhasedReviewsInRange(start: Long, endExclusive: Long): Long
 
+    @Query(
+        "UPDATE summary_windows SET reviewId = NULL WHERE reviewId IN (" +
+            "SELECT id FROM phased_reviews WHERE createdAt >= :start AND createdAt < :endExclusive)",
+    )
+    protected abstract suspend fun detachSummaryWindowReviewsInRange(start: Long, endExclusive: Long)
+
     @Query("DELETE FROM phased_reviews WHERE createdAt >= :start AND createdAt < :endExclusive")
-    abstract suspend fun deletePhasedReviewsInRange(start: Long, endExclusive: Long): Int
+    protected abstract suspend fun removePhasedReviewsInRange(start: Long, endExclusive: Long): Int
+
+    @Transaction
+    open suspend fun deletePhasedReviewsInRange(start: Long, endExclusive: Long): Int {
+        detachSummaryWindowReviewsInRange(start, endExclusive)
+        return removePhasedReviewsInRange(start, endExclusive)
+    }
+
+    // ----- Profiles -----
+
+    @Query("SELECT * FROM dual_profile_entries WHERE profileSide = :side ORDER BY weight DESC, updatedAt DESC")
+    abstract fun observeDualProfileEntries(side: String): Flow<List<DualProfileEntryEntity>>
+
+    @Query("SELECT * FROM dual_profile_entries WHERE enabled = 1 ORDER BY profileSide ASC, weight DESC, updatedAt DESC")
+    abstract suspend fun getActiveDualProfileEntries(): List<DualProfileEntryEntity>
+
+    @Upsert
+    protected abstract suspend fun upsertDualProfileRow(entry: DualProfileEntryEntity): Long
+
+    suspend fun upsertDualProfileEntry(entry: DualProfileEntryEntity): Long {
+        require(ProfileSide.entries.any { it.name == entry.profileSide })
+        val inserted = upsertDualProfileRow(entry)
+        return if (inserted == -1L) entry.id else inserted
+    }
+
+    @Query("UPDATE dual_profile_entries SET enabled = :enabled, updatedAt = :now WHERE id = :id")
+    abstract suspend fun setDualProfileEntryEnabled(id: Long, enabled: Boolean, now: Long): Int
+
+    @Query("DELETE FROM dual_profile_entries WHERE id = :id")
+    abstract suspend fun deleteDualProfileEntry(id: Long): Int
 
     // ----- Permanent monthly aggregates -----
 

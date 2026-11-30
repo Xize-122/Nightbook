@@ -1,7 +1,6 @@
 package com.nazuna.nightbook.ui.screens
 
 import android.net.Uri
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -19,10 +18,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -45,6 +42,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -71,8 +69,12 @@ import com.nazuna.nightbook.review.ChatTurn
 import com.nazuna.nightbook.review.LlmReviewClient
 import com.nazuna.nightbook.ui.ModelSelectorBar
 import com.nazuna.nightbook.ui.NightInk
-import com.nazuna.nightbook.ui.NightbookCard
+import com.nazuna.nightbook.ui.NightCard
+import com.nazuna.nightbook.ui.NightSectionHeader
 import com.nazuna.nightbook.ui.ThoughtDisclosure
+import com.nazuna.nightbook.ui.SurfaceElevated
+import com.nazuna.nightbook.ui.rememberLocalClock
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -87,11 +89,12 @@ import java.util.Locale
  */
 @Composable
 internal fun NazunaChatScreen(
-    onClose: () -> Unit,
     onNotify: (String) -> Unit,
+    visible: Boolean,
     initialImageUri: Uri? = null,
     initialTableMd: String? = null,
     initialTableName: String? = null,
+    onInitialAttachmentHandled: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val appContext = context.applicationContext
@@ -100,15 +103,16 @@ internal fun NazunaChatScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
-    val today = remember { LocalDate.now() }
+    val today = rememberLocalClock().toLocalDate()
+    var lastToday by rememberSaveable { mutableStateOf(today.toString()) }
     var selectedDate by rememberSaveable { mutableStateOf(today.toString()) }
     var messages by remember { mutableStateOf<List<ChatMessageEntity>>(emptyList()) }
     var loadingMessages by remember { mutableStateOf(true) }
     var input by rememberSaveable { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var pendingImagePath by rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingTableMd by rememberSaveable { mutableStateOf(initialTableMd) }
-    var pendingTableName by rememberSaveable { mutableStateOf(initialTableName) }
+    var pendingTableMd by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingTableName by rememberSaveable { mutableStateOf<String?>(null) }
     var attachMenuOpen by remember { mutableStateOf(false) }
     var historyOpen by remember { mutableStateOf(false) }
     var historyDates by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -125,19 +129,30 @@ internal fun NazunaChatScreen(
     LaunchedEffect(selectedDate) {
         loadMessages(selectedDate)
     }
-    LaunchedEffect(initialImageUri) {
-        val uri = initialImageUri ?: return@LaunchedEffect
-        if (pendingImagePath != null) return@LaunchedEffect
-        val cached = withContext(Dispatchers.IO) {
-            ImageUtils.cacheImage(appContext, uri)
-        }
-        if (cached != null) {
-            pendingImagePath = cached.absolutePath
-            pendingTableMd = null
-            pendingTableName = null
+    LaunchedEffect(today) {
+        if (selectedDate == lastToday) selectedDate = today.toString()
+        lastToday = today.toString()
+    }
+    LaunchedEffect(initialImageUri, initialTableMd, initialTableName, sending) {
+        if (sending || (initialImageUri == null && initialTableMd == null)) return@LaunchedEffect
+        selectedDate = today.toString()
+        if (initialImageUri != null) {
+            val cached = withContext(Dispatchers.IO) { ImageUtils.cacheImage(appContext, initialImageUri) }
+            if (cached != null) {
+                pendingImagePath?.let { File(it).delete() }
+                pendingImagePath = cached.absolutePath
+                pendingTableMd = null
+                pendingTableName = null
+            } else {
+                onNotify(context.getString(R.string.chat_image_failed))
+            }
         } else {
-            onNotify(context.getString(R.string.chat_image_failed))
+            pendingImagePath?.let { File(it).delete() }
+            pendingImagePath = null
+            pendingTableMd = initialTableMd
+            pendingTableName = initialTableName
         }
+        onInitialAttachmentHandled()
     }
     LaunchedEffect(messages.size, sending) {
         val count = messages.size + if (sending) 1 else 0
@@ -192,6 +207,7 @@ internal fun NazunaChatScreen(
         val imageFile = pendingImagePath?.let(::File)
         if (input.isBlank() && imageFile == null && pendingTableMd == null) return
         sending = true
+        val requestDate = selectedDate
         val text = input.trim()
         val tableMd = pendingTableMd
         val tableName = pendingTableName
@@ -223,7 +239,7 @@ internal fun NazunaChatScreen(
             imageFile?.delete()
 
             val userRow = ChatMessageEntity(
-                date = selectedDate,
+                date = requestDate,
                 role = "user",
                 content = displayText,
                 reasoningContent = "",
@@ -237,7 +253,7 @@ internal fun NazunaChatScreen(
                 onNotify(context.getString(R.string.common_operation_failed))
                 return@launch
             }
-            messages = messages + userRow.copy(id = userId)
+            if (selectedDate == requestDate) messages = messages + userRow.copy(id = userId)
             val result = runCatching {
                 LlmReviewClient.chatWithNazuna(
                     context = appContext,
@@ -250,7 +266,7 @@ internal fun NazunaChatScreen(
             sending = false
             result.onSuccess { reply ->
                 val assistant = ChatMessageEntity(
-                    date = selectedDate,
+                    date = requestDate,
                     role = "assistant",
                     content = reply.content,
                     reasoningContent = reply.reasoningContent,
@@ -260,9 +276,10 @@ internal fun NazunaChatScreen(
                 val assistantId = runCatching {
                     withContext(Dispatchers.IO) { dao.insertChatMessage(assistant) }
                 }.getOrNull()
-                messages = messages + assistant.copy(id = assistantId ?: 0L)
+                if (selectedDate == requestDate) messages = messages + assistant.copy(id = assistantId ?: 0L)
                 if (assistantId == null) onNotify("回复尚未保存，点击回复下方的重试。")
             }.onFailure { error ->
+                if (error is CancellationException) throw error
                 onNotify(
                     error.message?.takeIf { it.isNotBlank() }
                         ?: context.getString(R.string.ai_request_failed),
@@ -329,51 +346,26 @@ internal fun NazunaChatScreen(
         }
     }
 
-    BackHandler(onBack = onClose)
-
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(NightInk.midnight.copy(alpha = 0.985f))
-            .statusBarsPadding()
-            .navigationBarsPadding()
+            .background(NightInk.midnight.copy(alpha = 0.92f))
             .imePadding(),
     ) {
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onClose, contentPadding = PaddingValues(horizontal = 4.dp)) {
-                    Text("‹", color = NightInk.text, style = MaterialTheme.typography.headlineSmall)
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.chat_title),
-                        color = NightInk.text,
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
-                    )
-                    Text(
-                        text = if (isToday) {
-                            stringResource(R.string.chat_subtitle)
-                        } else {
-                            stringResource(R.string.chat_history_subtitle, formatChatDate(selectedDate))
-                        },
-                        color = NightInk.muted,
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                TextButton(onClick = {
+            NightSectionHeader(
+                title = prefs.characterPersona.name,
+                subtitle = if (isToday) null else stringResource(R.string.chat_history_subtitle, formatChatDate(selectedDate)),
+                trailing = { TextButton(onClick = {
                     scope.launch {
                         historyDates = withContext(Dispatchers.IO) { dao.chatDates() }
                         historyOpen = true
                     }
-                }) {
-                    Text(stringResource(R.string.chat_history), color = NightInk.work)
-                }
-            }
+                }) { Text(stringResource(R.string.chat_history), color = NightInk.rose) } },
+            )
             Spacer(Modifier.height(5.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                ModelSelectorBar(prefs = prefs, modifier = Modifier.weight(1f))
+                key(visible) { ModelSelectorBar(prefs = prefs, modifier = Modifier.weight(1f)) }
                 if (!isToday) {
                     TextButton(onClick = {
                         selectedDate = today.toString()
@@ -403,7 +395,7 @@ internal fun NazunaChatScreen(
                 ) {
                     if (messages.isEmpty()) {
                         item(key = "chat-greeting") {
-                            NightbookCard {
+                            NightCard {
                                 Text(
                                     text = stringResource(R.string.ai_chat_greeting),
                                     color = NightInk.text,
@@ -450,7 +442,7 @@ internal fun NazunaChatScreen(
                         .fillMaxWidth()
                         .padding(bottom = 6.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(NightInk.card.copy(alpha = 0.86f))
+                        .background(SurfaceElevated)
                         .padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

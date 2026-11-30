@@ -1,25 +1,23 @@
 package com.nazuna.nightbook.review
 
+import android.app.AlarmManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.util.Log
 
-/** Re-arms both wall-clock jobs after a device reboot. */
+/** Re-arms wall-clock summaries after restart, upgrade, or a clock or permission change. */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED &&
-            intent.action != "android.intent.action.QUICKBOOT_POWERON" &&
-            intent.action != Intent.ACTION_TIME_CHANGED && intent.action != Intent.ACTION_TIMEZONE_CHANGED
-        ) {
-            return
+        when (intent.action) {
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            Intent.ACTION_TIME_CHANGED,
+            Intent.ACTION_TIMEZONE_CHANGED,
+            AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED,
+            "android.intent.action.QUICKBOOT_POWERON" -> {
+                val pending = goAsync()
+                SummaryScheduler.scheduleNext(context).invokeOnCompletion { pending.finish() }
+            }
         }
-        val app = context.applicationContext
-        runCatching { SummaryScheduler.scheduleNext(app) }
-            .onFailure { Log.w(TAG, "Unable to schedule summary after boot", it) }
-    }
-
-    private companion object {
-        const val TAG = "BootReceiver"
     }
 }
