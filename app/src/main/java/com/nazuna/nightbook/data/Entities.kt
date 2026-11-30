@@ -81,6 +81,8 @@ data class DailyReviewEntity(
     val coverageStart: Long? = null,
     val coverageEnd: Long? = null,
     val sources: String? = null,
+    @ColumnInfo(defaultValue = "''") val title: String = "",
+    @ColumnInfo(defaultValue = "''") val userNote: String = "",
 )
 
 /** One persisted conversation turn in the future review/insight chat. */
@@ -107,7 +109,9 @@ data class MonthlyStatsEntity(
 )
 
 
-/** A persisted phased review. Task columns are compact JSON arrays to keep the schema stable. */
+enum class ReviewMode { WORKBOOK, PHASED, DAILY }
+
+/** A persisted phased or standalone workbook review. Task columns are compact JSON arrays. */
 @Entity(tableName = "phased_reviews", indices = [Index(value = ["createdAt"])])
 data class PhasedReviewEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -122,6 +126,9 @@ data class PhasedReviewEntity(
     val createdAt: Long,
     val sources: String? = null,
     val tableName: String? = null,
+    @ColumnInfo(defaultValue = "''") val title: String = "",
+    @ColumnInfo(defaultValue = "''") val userNote: String = "",
+    @ColumnInfo(defaultValue = "'PHASED'") val reviewMode: String = "PHASED",
 )
 
 @Entity(tableName = "summary_windows", indices = [Index(value = ["endMillis"])])
@@ -140,6 +147,23 @@ data class ScreenshotEntity(
     @PrimaryKey val uri: String,
     val capturedAt: Long,
     @ColumnInfo(defaultValue = "'PENDING'") val state: String = "PENDING",
+)
+
+enum class ProfileSide { USER, CHARACTER }
+
+@Entity(
+    tableName = "dual_profile_entries",
+    indices = [Index(value = ["profileSide", "enabled"]), Index(value = ["updatedAt"])],
+)
+data class DualProfileEntryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val profileSide: String,
+    val category: String,
+    val content: String,
+    @ColumnInfo(defaultValue = "1") val enabled: Boolean = true,
+    @ColumnInfo(defaultValue = "0") val weight: Int = 0,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
 )
 
 /** Complete export payload. Empty lists mean "empty table", never "field missing". */

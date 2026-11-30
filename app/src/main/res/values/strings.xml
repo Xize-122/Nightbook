@@ -26,14 +26,15 @@
     <string name="review_retry_busy">复盘正在跑，稍等一下。</string>
 
     <string name="tab_home">夜行看板</string>
-    <string name="tab_records">记录</string>
+    <string name="tab_bills">啤酒基金</string>
+    <string name="tab_notes">漫游笔记</string>
+    <string name="tab_chat">彻夜对话</string>
     <string name="tab_settings">夜行契约</string>
     <string name="brand_character">七草荠</string>
     <string name="unknown_merchant">未知商户</string>
     <string name="common_save">保存</string>
     <string name="common_operation_failed">操作没有成功，稍后再试。</string>
 
-    <string name="home_kicker">NIGHT WATCH · 屋顶夜风</string>
     <string name="home_retry_title">昨晚的复盘没有跑完</string>
     <string name="home_retry_action">立即补跑复盘</string>
     <string name="home_retry_running">正在补跑复盘…</string>
@@ -62,7 +63,6 @@
     <string name="home_tasks_today">今天</string>
     <string name="home_tasks_tomorrow">明天</string>
     <string name="home_tasks_empty">这天还没有待办。</string>
-    <string name="home_add_todo">+ 新增待办</string>
     <string name="home_copy_todos">一键复制待办</string>
     <string name="home_copy_work_header">【工作待办】</string>
     <string name="home_copy_life_header">【生活待办】</string>
@@ -85,26 +85,22 @@
     <string name="todo_dialog_domain_label">归到哪边？</string>
     <string name="todo_delete">删除这张待办</string>
 
-    <string name="records_kicker">LEDGER · 夜行账本与复盘</string>
-    <string name="records_tab_bills">啤酒基金</string>
-    <string name="records_tab_reviews">彻夜复盘</string>
     <string name="records_month_label">%1$d年%2$d月</string>
     <string name="records_month_expense">本月总支出</string>
     <string name="records_month_income">本月收入</string>
     <string name="records_confirmed_count">%1$d 笔已确认</string>
     <string name="records_confirmed_title">已确认账单</string>
     <string name="records_empty">这个月还没有已确认的账单。</string>
-    <string name="records_review_manual">手动立即复盘一次</string>
-    <string name="records_review_running">正在整理彻夜复盘…</string>
-    <string name="records_review_empty">这天还没有复盘。</string>
     <string name="records_review_success">复盘完成，已经写进今夜。</string>
     <string name="records_review_failed_prefix">复盘失败：</string>
 
-    <string name="settings_page_capture">通知</string>
-    <string name="settings_page_models">模型</string>
-    <string name="settings_page_reviews">复盘</string>
-    <string name="settings_page_appearance">角色</string>
-    <string name="settings_page_data">数据</string>
+    <string name="settings_page_capture">通知与隐私</string>
+    <string name="settings_page_models">模型与额度</string>
+    <string name="settings_page_reviews">复盘与调度</string>
+    <string name="settings_page_appearance">角色与双档案</string>
+    <string name="settings_page_data">数据与备份</string>
+    <string name="launcher_neon_night">夜行手帐</string>
+    <string name="launcher_minimal_moon">Nightbook</string>
     <string name="settings_permissions_title">权限体检</string>
     <string name="settings_permissions_hint">四盏灯都亮起来，七草荠才能看住通知、屏幕、电量与截屏。</string>
     <string name="permission_listener">通知使用权</string>
@@ -165,7 +161,7 @@
     <string name="settings_restday">休息日</string>
     <string name="settings_backup_title">本地数据备份</string>
     <string name="settings_backup_hint">通过系统文件选择器导出或恢复 JSON。</string>
-    <string name="settings_backup_scope">备份包含通知、账单、待办、复盘、聊天、月统计和总结计划及进度。图片、截图队列、凭证和缓存保留在本机。</string>
+    <string name="settings_backup_scope">备份包含通知、账单、待办、复盘、聊天、月统计、双档案和总结进度。图片、截图队列、凭证和缓存保留在本机。</string>
     <string name="settings_export">一键导出 JSON</string>
     <string name="settings_restore">从 JSON 恢复</string>
     <string name="settings_backup_success">备份已导出。</string>
@@ -216,8 +212,6 @@
     <string name="quick_note">备注（选填）</string>
     <string name="quick_suggest_todo">顺便生成待办：%1$s</string>
 
-    <string name="chat_title">七草荠</string>
-    <string name="chat_subtitle">随便聊聊 · 不用每句都像复盘</string>
     <string name="chat_history">历史</string>
     <string name="chat_history_title">按日期翻旧账</string>
     <string name="chat_history_empty">还没有历史对话。</string>
@@ -243,8 +237,6 @@
     <string name="chat_extract_success">从聊天里拎出 %1$d 条待办。</string>
 
     <string name="phase_title">阶段复盘</string>
-    <string name="phase_subtitle">把一段时间的杂音拎成能办的三栏</string>
-    <string name="phase_intro">挑一段。本小姐替你翻通知、账单和复盘，看看到底哪一步走歪了。</string>
     <string name="phase_range_2h">近 2 小时</string>
     <string name="phase_range_morning">今日上午至今</string>
     <string name="phase_range_today">今日全天</string>
@@ -285,11 +277,6 @@
     <string name="records_metric_avg_screen">日均亮屏</string>
     <string name="records_metric_completion">待办完成率</string>
     <string name="records_monthly_live_hint">总支出为当月实时流水；其余取永久月统计，缺失时按本月复盘即时估算。</string>
-    <string name="records_phase_entry">阶段复盘</string>
-    <string name="records_table_review">📎 附工作表手动复盘</string>
-    <string name="records_table_parsing">正在解析工作表…</string>
-    <string name="records_table_attached">已解析工作表：%1$s，开始复盘。</string>
-    <string name="records_table_failed">工作表解析失败。</string>
 
     <string name="table_parse_failed">工作表没解析成功。</string>
     <string name="table_parsing_title">解析工作表中</string>

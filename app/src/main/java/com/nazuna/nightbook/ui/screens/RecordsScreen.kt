@@ -1,8 +1,6 @@
 package com.nazuna.nightbook.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,25 +11,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Button
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -56,20 +45,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nazuna.nightbook.R
-import com.nazuna.nightbook.data.DailyReviewEntity
 import com.nazuna.nightbook.data.MonthlyStatsEntity
 import com.nazuna.nightbook.data.NightbookDatabase
 import com.nazuna.nightbook.data.Ledger
 import com.nazuna.nightbook.data.TodoEntity
 import com.nazuna.nightbook.ui.rememberLocalClock
-import com.nazuna.nightbook.data.PhasedReviewEntity
-import com.nazuna.nightbook.data.TableFileParser
 import com.nazuna.nightbook.data.TransactionEntity
 import com.nazuna.nightbook.ui.NightInk
-import com.nazuna.nightbook.ui.NightbookCard
-import com.nazuna.nightbook.ui.decodeTaskList
+import com.nazuna.nightbook.ui.NightCard
+import com.nazuna.nightbook.ui.BeerGold
+import com.nazuna.nightbook.ui.MintStatus
+import com.nazuna.nightbook.ui.NightSectionHeader
+import com.nazuna.nightbook.ui.NightTabs
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -80,17 +68,12 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private const val RECORD_TAB_BILLS = 0
-private const val RECORD_TAB_REVIEWS = 1
-private const val RECORD_TAB_TIMELINE = 2
 
 @Composable
 internal fun RecordsScreen(
     onNotify: (String) -> Unit,
-    manualReviewRunning: Boolean,
-    onManualReview: (TableFileParser.ParsedTable?) -> Unit,
-    reviewTabRequestToken: Int = 0,
-    onReviewTabRequestHandled: () -> Unit = {},
-    onOpenPhaseReview: () -> Unit = {},
+    inboxRequest: Int = 0,
+    onInboxRequestHandled: () -> Unit = {},
     onOpenScreenshot: (android.net.Uri) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -101,10 +84,12 @@ internal fun RecordsScreen(
     val today = clock.toLocalDate()
 
     var selectedTab by rememberSaveable { mutableIntStateOf(RECORD_TAB_BILLS) }
-    LaunchedEffect(reviewTabRequestToken) {
-        if (reviewTabRequestToken > 0) {
-            selectedTab = RECORD_TAB_REVIEWS
-            onReviewTabRequestHandled()
+    val listState = rememberLazyListState()
+    LaunchedEffect(inboxRequest) {
+        if (inboxRequest > 0) {
+            selectedTab = RECORD_TAB_BILLS
+            listState.scrollToItem(0)
+            onInboxRequestHandled()
         }
     }
     val month = YearMonth.from(today)
@@ -127,14 +112,6 @@ internal fun RecordsScreen(
     val pending by remember(dao) { dao.observePendingTransactions() }.collectAsState(initial = emptyList())
     val screenshots by remember(dao) { dao.observeScreenshots() }.collectAsState(initial = emptyList())
     var monthlyAggregate by remember(month, zone) { mutableStateOf<MonthlyStatsEntity?>(null) }
-    var reviewTableBusy by remember { mutableStateOf(false) }
-    var tableImportNote by rememberSaveable { mutableStateOf<String?>(null) }
-    var tableImportNoteOpen by rememberSaveable { mutableStateOf(false) }
-    val phasedReviews by remember(dao) {
-        dao.observePhaseHistory()
-    }.collectAsState(initial = emptyList())
-    val dailyReviews by remember(dao) { dao.observeReviewHistory() }.collectAsState(initial = emptyList())
-
     LaunchedEffect(dao, month) {
         monthlyAggregate = withContext(Dispatchers.IO) {
             dao.monthlyStats(month.toString()) ?: run {
@@ -175,89 +152,30 @@ internal fun RecordsScreen(
         dao.observeDailyReview(selectedReviewDate.toString())
     }.collectAsState(initial = null)
 
-    val reviewTablePicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri != null && !reviewTableBusy && !manualReviewRunning) {
-            reviewTableBusy = true
-            tableImportNote = null
-            scope.launch {
-                val parsed = runCatching {
-                    withContext(Dispatchers.IO) {
-                        TableFileParser.parse(context.applicationContext, uri)
-                    }
-                }
-                reviewTableBusy = false
-                parsed.onSuccess { table ->
-                    val message = context.getString(R.string.records_table_attached, table.sourceName)
-                    onNotify(if (table.truncated) "$message 有部分内容未完整纳入。" else message)
-                    if (table.truncated) tableImportNote = table.importNotice(message)
-                    onManualReview(table)
-                }.onFailure { error ->
-                    if (error is CancellationException) throw error
-                    val message = context.getString(R.string.records_table_failed)
-                    tableImportNote = listOfNotNull(message, error.message).joinToString(" ")
-                    onNotify(message)
-                }
-            }
-        }
-    }
-
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 132.dp),
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 92.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item(key = "records-header") {
-                Text(
-                    text = stringResource(R.string.tab_records),
-                    color = NightInk.text,
-                    style = MaterialTheme.typography.headlineMedium.copy(
-                        fontWeight = FontWeight.Light,
-                        letterSpacing = 2.sp,
-                    ),
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = stringResource(R.string.records_kicker),
-                    color = NightInk.muted,
-                    style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.8.sp),
-                )
-            }
-
             item(key = "records-tabs") {
-                SegmentedTabs(
-                    selected = selectedTab,
-                    onSelect = { selectedTab = it },
-                )
+                NightTabs(listOf("月度账本", "时间线"), selectedTab, { selectedTab = it }, accent = BeerGold)
             }
 
             if (selectedTab == RECORD_TAB_BILLS) {
-                item(key = "records-month-stats") {
-                    MonthlyStatsCard(
-                        month = month,
-                        transactions = transactions,
-                        aggregate = monthlyAggregate,
-                    )
-                }
-                item(key = "records-month") {
-                    MonthOverview(
-                        month = month,
-                        transactions = transactions,
-                    )
+                item(key = "records-inbox") {
+                    NightCard(Modifier.fillMaxWidth()) {
+                        NightSectionHeader(
+                            title = "待确认收件箱",
+                            subtitle = if (pending.isEmpty() && screenshots.isEmpty()) "暂无待确认项"
+                            else "支付候选 ${pending.size} 笔 · 截图 ${screenshots.size} 张",
+                        )
+                    }
                 }
                 if (pending.isNotEmpty() || screenshots.isNotEmpty()) {
-                    item(key = "records-inbox") {
-                        NightbookCard {
-                            Text("待确认收件箱", color = NightInk.text)
-                            Text("支付候选 ${pending.size} 笔 · 截图 ${screenshots.size} 张", color = NightInk.muted)
-                        }
-                    }
                     items(screenshots, key = { "screenshot-${it.uri}" }) { row ->
-                        NightbookCard {
+                        NightCard {
                             Text("截图 · ${Instant.ofEpochMilli(row.capturedAt).atZone(zone).toLocalDateTime()}", color = NightInk.text)
                             Row {
                                 TextButton(onClick = { onOpenScreenshot(android.net.Uri.parse(row.uri)) }) { Text("预览并识图") }
@@ -269,7 +187,7 @@ internal fun RecordsScreen(
                         }
                     }
                     items(pending, key = { "pending-${it.id}" }) { row ->
-                        NightbookCard {
+                        NightCard {
                             Text("${row.merchant} · ${row.channel} · ¥${money(row.amount)}", color = NightInk.text)
                             Row {
                                 TextButton(onClick = { editingBill = row }) { Text("核对") }
@@ -285,13 +203,26 @@ internal fun RecordsScreen(
                         }
                     }
                 }
+                item(key = "records-month-stats") {
+                    MonthlyStatsCard(
+                        month = month,
+                        transactions = transactions,
+                        aggregate = monthlyAggregate,
+                    )
+                }
+                item(key = "records-month") {
+                    MonthOverview(
+                        month = month,
+                        transactions = transactions,
+                    )
+                }
                 val confirmed = transactions.filter { row ->
                     row.status == "CONFIRMED" && row.merchant.contains(merchantSearch.trim(), ignoreCase = true) &&
                         (filterCategory.isEmpty() || row.category == filterCategory) &&
                         (filterChannel.isEmpty() || row.channel == filterChannel)
                 }
                 item(key = "records-bill-filters") {
-                    NightbookCard {
+                    NightCard {
                         OutlinedTextField(merchantSearch, { merchantSearch = it }, label = { Text("搜索商户") },
                             singleLine = true, modifier = Modifier.fillMaxWidth())
                         BillFilter("类别", transactions.map { it.category }.distinct().sorted(), filterCategory) { filterCategory = it }
@@ -334,7 +265,7 @@ internal fun RecordsScreen(
                         }
                     }
                 }
-            } else if (selectedTab == RECORD_TAB_TIMELINE) {
+            } else {
                 item(key = "timeline-date") {
                     ReviewDateSelector(selectedReviewDate, selectedReviewDate < today,
                         onPrevious = { selectedEpochDay-- }, onNext = { if (selectedReviewDate < today) selectedEpochDay++ })
@@ -359,17 +290,17 @@ internal fun RecordsScreen(
                         add(TimelineItem("window-${window.id}", window.endMillis, label + state) {
                             scope.launch {
                                 val phase = window.reviewId?.let { dao.phasedReview(it) }
-                                trace = if (window.kind == "DAILY" && review != null) {
-                                    ReviewTrace(label, review!!.summary, review!!.sources, window.startMillis, window.endMillis)
-                                } else ReviewTrace(label, phase?.summary ?: state.trim(' ', '·'), phase?.sources,
-                                    window.startMillis, window.endMillis)
+                                trace = (if (window.kind == "DAILY") review?.toTrace() else phase?.toTrace())
+                                    ?: ReviewTrace(label,
+                                        if (window.state == "SAVED") "该窗口的复盘已删除。" else state.trim(' ', '·'),
+                                        null, window.startMillis, window.endMillis)
                             }
                         })
                     }
                     val daily = review
                     if (daily != null && windows.none { it.kind == "DAILY" && it.state == "SAVED" }) {
                         add(TimelineItem("manual-daily", daily.coverageEnd ?: daily.createdAt, "日复盘") {
-                            trace = ReviewTrace("日复盘", daily.summary, daily.sources, daily.coverageStart, daily.coverageEnd)
+                            trace = daily.toTrace()
                         })
                     }
                 }
@@ -380,134 +311,14 @@ internal fun RecordsScreen(
                         "24:00" else at.toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm"))
                     TextButton(onClick = event.open) { Text("$stamp  ${event.label}") }
                 }
-            } else {
-                item(key = "records-review-actions") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Button(
-                            onClick = onOpenPhaseReview,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(16.dp),
-                        ) {
-                            Text(stringResource(R.string.records_phase_entry))
-                        }
-                        Button(
-                            onClick = {
-                                if (!manualReviewRunning && !reviewTableBusy) {
-                                    reviewTablePicker.launch(
-                                        arrayOf(
-                                            "text/csv",
-                                            "text/tab-separated-values",
-                                            "text/plain",
-                                            "text/markdown",
-                                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                            "application/octet-stream",
-                                        ),
-                                    )
-                                }
-                            },
-                            enabled = !manualReviewRunning && !reviewTableBusy,
-                            modifier = Modifier.weight(1.35f),
-                            shape = RoundedCornerShape(16.dp),
-                        ) {
-                            Text(
-                                text = if (reviewTableBusy) {
-                                    stringResource(R.string.records_table_parsing)
-                                } else {
-                                    stringResource(R.string.records_table_review)
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-                item(key = "records-review-run") {
-                    TextButton(
-                        onClick = { onManualReview(null) },
-                        enabled = !manualReviewRunning && !reviewTableBusy,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = if (manualReviewRunning) {
-                                stringResource(R.string.records_review_running)
-                            } else {
-                                stringResource(R.string.records_review_manual)
-                            },
-                            color = if (manualReviewRunning) NightInk.muted else NightInk.rose,
-                        )
-                    }
-                }
-                if (tableImportNote != null) {
-                    item(key = "records-table-import-note") {
-                        TextButton(onClick = { tableImportNoteOpen = true }) { Text("查看工作表导入提示") }
-                    }
-                }
-
-                val history = buildList {
-                    dailyReviews.forEach { row ->
-                        val label = if (row.reviewType == "BIWEEKLY") "双周复盘" else "日复盘"
-                        add(ReviewHistoryEntry("daily-${row.date}", row.coverageEnd ?: row.createdAt,
-                            row.date, label, row.toTrace(label)))
-                    }
-                    phasedReviews.forEach { row ->
-                        val start = Instant.ofEpochMilli(row.startMillis).atZone(zone)
-                        val end = Instant.ofEpochMilli(row.endMillis).atZone(zone)
-                        val day = DateTimeFormatter.ofPattern("M月d日")
-                        val hour = DateTimeFormatter.ofPattern("HH:mm")
-                        val midnight = end.toLocalTime() == java.time.LocalTime.MIDNIGHT &&
-                            end.toLocalDate() == start.toLocalDate().plusDays(1)
-                        val periodEnd = when {
-                            midnight -> "24:00"
-                            start.toLocalDate() == end.toLocalDate() -> end.format(hour)
-                            else -> end.format(day) + " " + end.format(hour)
-                        }
-                        val window = "${start.format(hour)}–$periodEnd"
-                        val created = Instant.ofEpochMilli(row.createdAt).atZone(zone)
-                        val title = if (row.tableName == null) window else created.format(hour)
-                        val label = row.tableName ?: "阶段复盘"
-                        val cardDate = if (row.tableName == null) start else created
-                        val sortTime = if (row.tableName == null) row.endMillis else row.createdAt
-                        add(ReviewHistoryEntry("phase-${row.id}", sortTime, title,
-                            "${cardDate.format(day)} · $label", row.toTrace(label)))
-                    }
-                }.sortedByDescending { it.time }
-
-                if (history.isEmpty()) {
-                    item(key = "records-review-empty") {
-                        EmptyRecordsCard(stringResource(R.string.records_review_empty))
-                    }
-                } else {
-                    items(history.chunked(2), key = { it.first().id }) { entries ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            entries.forEach { entry ->
-                                ReviewHistoryCard(entry, Modifier.weight(1f)) { trace = entry.trace }
-                            }
-                            if (entries.size == 1) Spacer(Modifier.weight(1f))
-                        }
-                    }
-                }
             }
         }
-
     }
 
-    if (tableImportNoteOpen) {
-        AlertDialog(
-            onDismissRequest = { tableImportNoteOpen = false },
-            title = { Text("工作表导入提示") },
-            text = {
-                Text(
-                    tableImportNote.orEmpty(),
-                    modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
-                )
-            },
-            confirmButton = { TextButton(onClick = { tableImportNoteOpen = false }) { Text("关闭") } },
-        )
+    trace?.let { row ->
+        ReviewTraceDialog(dao, row, { trace = null },
+            { trace = null; editingBill = it }, { trace = null; editingTodo = it }, onNotify)
     }
-    trace?.let { row -> ReviewTraceDialog(dao, row, { trace = null }, { trace = null; editingBill = it }, { trace = null; editingTodo = it }) }
     editingTodo?.let { task -> TodoEditorDialog(task, task.date, task.domain, { editingTodo = null }, onNotify) }
     editingBill?.let { bill ->
         TransactionEditorDialog(
@@ -516,22 +327,6 @@ internal fun RecordsScreen(
             onDismiss = { editingBill = null },
             onNotify = onNotify,
         )
-    }
-}
-
-private data class ReviewHistoryEntry(
-    val id: String, val time: Long, val title: String, val subtitle: String, val trace: ReviewTrace,
-)
-
-@Composable
-private fun ReviewHistoryCard(entry: ReviewHistoryEntry, modifier: Modifier, onClick: () -> Unit) {
-    Surface(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(14.dp), color = NightInk.card) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(entry.title, color = NightInk.text, style = MaterialTheme.typography.labelLarge,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(entry.subtitle, color = NightInk.muted, style = MaterialTheme.typography.labelSmall,
-                maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
-        }
     }
 }
 
@@ -549,78 +344,6 @@ private fun ReviewMetric(label: String, value: String, modifier: Modifier = Modi
     }
 }
 
-private fun DailyReviewEntity.toTrace(label: String): ReviewTrace = ReviewTrace(
-    "$label · $date", summary, sources, coverageStart, coverageEnd, reasoningContent,
-    metrics = "支出 ¥${money(totalExpense)} · 亮屏 $screenMinutes 分钟 · 解锁 $unlockCount 次\n" +
-        "首次亮屏 ${firstWakeTime.ifBlank { "—" }} · 凌晨亮屏 $lateNightMinutes 分钟",
-)
-
-private fun PhasedReviewEntity.toTrace(label: String): ReviewTrace = ReviewTrace(
-    label, summary, sources, startMillis, endMillis, reasoningContent,
-    taskGroups = listOf(
-        (if (tableName == null) "立刻处理" else "当日待办") to decodeTaskList(immediateTasks),
-        (if (tableName == null) "稍后跟进" else "其他待办") to decodeTaskList(laterTasks),
-        "仅供参考" to decodeTaskList(infoOnly),
-    ),
-)
-
-@Composable
-private fun SegmentedTabs(selected: Int, onSelect: (Int) -> Unit) {
-    val shape = RoundedCornerShape(50)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(NightInk.card.copy(alpha = 0.8f))
-            .padding(4.dp),
-    ) {
-        RecordTab(
-            label = stringResource(R.string.records_tab_bills),
-            selected = selected == RECORD_TAB_BILLS,
-            onClick = { onSelect(RECORD_TAB_BILLS) },
-            modifier = Modifier.weight(1f),
-        )
-        RecordTab(
-            label = "时间线",
-            selected = selected == RECORD_TAB_TIMELINE,
-            onClick = { onSelect(RECORD_TAB_TIMELINE) },
-            modifier = Modifier.weight(1f),
-        )
-        RecordTab(
-            label = stringResource(R.string.records_tab_reviews),
-            selected = selected == RECORD_TAB_REVIEWS,
-            onClick = { onSelect(RECORD_TAB_REVIEWS) },
-            modifier = Modifier.weight(1f),
-        )
-    }
-}
-
-@Composable
-private fun RecordTab(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val shape = RoundedCornerShape(50)
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(if (selected) NightInk.rose.copy(alpha = 0.16f) else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            color = if (selected) NightInk.rose else NightInk.muted,
-            style = MaterialTheme.typography.labelLarge.copy(
-                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-            ),
-        )
-    }
-}
-
 @Composable
 private fun MonthlyStatsCard(
     month: YearMonth,
@@ -629,7 +352,7 @@ private fun MonthlyStatsCard(
 ) {
     val liveExpense = Ledger.yuan(Ledger.totals(transactions).expense)
     val completion = aggregate?.todoCompletionRate ?: 0f
-    NightbookCard {
+    NightCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -685,7 +408,7 @@ private fun MonthOverview(month: YearMonth, transactions: List<TransactionEntity
     val totals = Ledger.totals(confirmed)
     val expense = Ledger.yuan(totals.expense)
     val income = Ledger.yuan(totals.income)
-    NightbookCard {
+    NightCard {
         Text(
             text = stringResource(
                 R.string.records_month_label,
@@ -725,17 +448,10 @@ private fun MonthOverview(month: YearMonth, transactions: List<TransactionEntity
 @Composable
 private fun BillRow(transaction: TransactionEntity, onClick: () -> Unit) {
     val income = transaction.type == "INCOME"
-    val accent = if (income) NightInk.work else NightInk.rose
-    val shape = RoundedCornerShape(20.dp)
-    Surface(
-        color = NightInk.card.copy(alpha = 0.78f),
-        shape = shape,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-    ) {
+    val accent = if (income) MintStatus else BeerGold
+    NightCard(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Row(
-            modifier = Modifier.padding(horizontal = 15.dp, vertical = 13.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -777,7 +493,7 @@ private fun BillRow(transaction: TransactionEntity, onClick: () -> Unit) {
 
 @Composable
 private fun EmptyRecordsCard(text: String) {
-    NightbookCard {
+    NightCard {
         Text(
             text = text,
             color = NightInk.muted,

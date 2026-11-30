@@ -1,0 +1,287 @@
+package com.nazuna.nightbook.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.nazuna.nightbook.AppIconManager
+import com.nazuna.nightbook.LauncherIcon
+import com.nazuna.nightbook.data.CharacterPersona
+import com.nazuna.nightbook.data.DualProfileEntryEntity
+import com.nazuna.nightbook.data.NightbookDao
+import com.nazuna.nightbook.data.ProfileSide
+import com.nazuna.nightbook.review.DualProfileContextBuilder
+import com.nazuna.nightbook.ui.BgObsidian
+import com.nazuna.nightbook.ui.BorderHairline
+import com.nazuna.nightbook.ui.DangerCrimson
+import com.nazuna.nightbook.ui.NazunaViolet
+import com.nazuna.nightbook.ui.NazunaVioletDim
+import com.nazuna.nightbook.ui.NightBadge
+import com.nazuna.nightbook.ui.NightCard
+import com.nazuna.nightbook.ui.NightSectionHeader
+import com.nazuna.nightbook.ui.SurfaceElevated
+import com.nazuna.nightbook.ui.TextPrimary
+import com.nazuna.nightbook.ui.TextSecondary
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+internal fun LauncherIconSettings(refreshTick: Int, onNotify: (String) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var active by remember(context, refreshTick) { mutableStateOf(AppIconManager.currentIcon(context)) }
+    var changing by remember { mutableStateOf(false) }
+    NightCard(Modifier.fillMaxWidth()) {
+        NightSectionHeader(
+            title = "APP 桌面图标",
+            trailing = {
+                IconButton(onClick = {
+                    if (!AppIconManager.openSystemAppDetails(context)) onNotify("无法打开系统应用信息。")
+                }) { Icon(Icons.Outlined.Info, contentDescription = "打开系统应用信息", tint = NazunaViolet) }
+            },
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LauncherIcon.entries.forEach { icon ->
+                val selected = active == icon
+                val shape = RoundedCornerShape(12.dp)
+                Surface(
+                    modifier = Modifier.weight(1f).clip(shape).selectable(
+                        selected = selected, enabled = !changing, role = Role.RadioButton,
+                        onClick = {
+                            changing = true
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) { AppIconManager.applyIcon(context.applicationContext, icon) }
+                                    active = AppIconManager.currentIcon(context)
+                                    onNotify("已切换为${active.title}，桌面图标刷新可能稍有延迟。")
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: RuntimeException) {
+                                    active = AppIconManager.currentIcon(context)
+                                    onNotify("图标切换失败，请重试。")
+                                } finally {
+                                    changing = false
+                                }
+                            }
+                        },
+                    ),
+                    color = if (selected) NazunaVioletDim else SurfaceElevated,
+                    shape = shape,
+                    border = BorderStroke(1.dp, if (selected) NazunaViolet else BorderHairline),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 11.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Image(
+                            painterResource(icon.icon), contentDescription = null,
+                            modifier = Modifier.size(44.dp).clip(RoundedCornerShape(10.dp))
+                                .background(BgObsidian),
+                            contentScale = ContentScale.Fit,
+                        )
+                        Text(icon.title, color = if (selected) TextPrimary else TextSecondary,
+                            style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CharacterPersonaSettings(persona: CharacterPersona, onSave: (CharacterPersona) -> Unit) {
+    var roleName by rememberSaveable(persona.name) { mutableStateOf(persona.name) }
+    var address by rememberSaveable(persona.userAddress) { mutableStateOf(persona.userAddress) }
+    var style by rememberSaveable(persona.style) { mutableStateOf(persona.style) }
+    var constraints by rememberSaveable(persona.constraints) { mutableStateOf(persona.constraints) }
+    NightCard(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            NightSectionHeader("角色人设")
+            OutlinedTextField(roleName, { roleName = it.take(40) }, label = { Text("角色称谓") },
+                placeholder = { Text("七草荠") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(address, { address = it.take(40) }, label = { Text("对你的称呼") },
+                placeholder = { Text("西泽") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(style, { style = it.take(300) }, label = { Text("性格与表达风格") },
+                maxLines = 4, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(constraints, { constraints = it.take(300) }, label = { Text("额外约束") },
+                maxLines = 4, modifier = Modifier.fillMaxWidth())
+            Button(
+                onClick = {
+                    onSave(CharacterPersona(roleName.trim().ifEmpty { "七草荠" }, address.trim().ifEmpty { "西泽" },
+                        style.trim(), constraints.trim()))
+                },
+                modifier = Modifier.align(Alignment.End),
+            ) { Text("保存人设") }
+        }
+    }
+}
+
+@Composable
+internal fun DualProfileSettings(
+    dao: NightbookDao,
+    userEntries: List<DualProfileEntryEntity>,
+    characterEntries: List<DualProfileEntryEntity>,
+    onNotify: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var side by rememberSaveable { mutableStateOf(ProfileSide.USER) }
+    val drafts = rememberSaveableStateHolder()
+    val entries = if (side == ProfileSide.USER) userEntries else characterEntries
+    var deleting by remember { mutableStateOf<DualProfileEntryEntity?>(null) }
+    NightCard(Modifier.fillMaxWidth()) {
+        NightSectionHeader("双档案")
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(side == ProfileSide.USER, { side = ProfileSide.USER }, { Text("用户档案（关于我）") })
+            FilterChip(side == ProfileSide.CHARACTER, { side = ProfileSide.CHARACTER }, { Text("角色档案（关于七草荠）") })
+        }
+        drafts.SaveableStateProvider(side.name) { ProfileEntryForm(dao, side, onNotify) }
+        Spacer(Modifier.height(14.dp))
+        if (entries.isEmpty()) {
+            Text("暂无条目", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            entries.forEach { entry ->
+                androidx.compose.runtime.key(entry.id) {
+                    var updating by remember { mutableStateOf(false) }
+                    NightCard(
+                        Modifier.fillMaxWidth(), color = SurfaceElevated,
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
+                    ) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            NightBadge(entry.category, modifier = Modifier.weight(1f, fill = false))
+                            Spacer(Modifier.weight(1f))
+                            Switch(
+                                checked = entry.enabled, enabled = !updating,
+                                onCheckedChange = { enabled ->
+                                    updating = true
+                                    scope.launch {
+                                        try {
+                                            dao.setDualProfileEntryEnabled(entry.id, enabled, System.currentTimeMillis())
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Exception) {
+                                            onNotify("无法更新档案，请重试。")
+                                        } finally {
+                                            updating = false
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.semantics { contentDescription = "启用${entry.category}条目" },
+                            )
+                            IconButton(onClick = { deleting = entry }) {
+                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除档案条目", tint = DangerCrimson)
+                            }
+                        }
+                        Text(entry.content, color = if (entry.enabled) TextPrimary else TextSecondary,
+                            style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        }
+    }
+    deleting?.let { entry ->
+        DeleteConfirmationDialog(
+            title = "删除档案条目",
+            message = "删除这条「${entry.category}」档案？",
+            onDismiss = { deleting = null },
+            delete = { dao.deleteDualProfileEntry(entry.id) },
+            onDeleted = { deleting = null; onNotify("档案条目已删除。") },
+        )
+    }
+}
+
+@Composable
+private fun ProfileEntryForm(dao: NightbookDao, side: ProfileSide, onNotify: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    val categories = if (side == ProfileSide.USER) listOf("偏好", "作息", "消费观", "工作学习", "忌讳")
+    else listOf("语癖", "共同记忆", "关系设定", "互动边界", "彩蛋")
+    var category by rememberSaveable { mutableStateOf(categories.first()) }
+    var content by rememberSaveable { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        categories.forEach { option -> FilterChip(category == option, { category = option }, { Text(option) }) }
+    }
+    OutlinedTextField(content, { content = it.take(800) }, label = { Text("内容") },
+        minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth())
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        Button(
+            enabled = content.isNotBlank() && !saving, onClick = {
+                saving = true
+                val entry = DualProfileEntryEntity(profileSide = side.name, category = category, content = content.trim())
+                scope.launch {
+                    try {
+                        dao.upsertDualProfileEntry(entry)
+                        content = ""
+                        onNotify("已录入双档案。")
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        onNotify("录入失败，请重试。")
+                    } finally {
+                        saving = false
+                    }
+                }
+            },
+        ) { Text(if (saving) "录入中" else "录入档案") }
+    }
+}
+
+@Composable
+internal fun LiveProfilePreview(persona: CharacterPersona, entries: List<DualProfileEntryEntity>) {
+    val block = remember(persona, entries) { DualProfileContextBuilder.render(persona, entries) }
+    NightCard(Modifier.fillMaxWidth()) {
+        NightSectionHeader("大模型实时注入预览")
+        Spacer(Modifier.height(10.dp))
+        SelectionContainer {
+            Text(block, color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}

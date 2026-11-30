@@ -1,45 +1,96 @@
 package com.nazuna.nightbook.ui.screens
 
-import android.app.DatePickerDialog
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.nazuna.nightbook.ui.NightInk
+import com.nazuna.nightbook.ui.SurfaceElevated
+import com.nazuna.nightbook.ui.TextSecondary
+import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneOffset
 import java.time.format.DateTimeParseException
+import java.time.temporal.TemporalAdjusters
+
+internal fun todoDateOr(date: String, fallback: LocalDate): LocalDate = try {
+    LocalDate.parse(date)
+} catch (_: DateTimeParseException) {
+    fallback
+}
 
 @Composable
 internal fun TodoDateChoices(today: LocalDate, date: String, onSelect: (String) -> Unit) {
-    val context = LocalContext.current
-    val tomorrow = today.plusDays(1).toString()
+    var customOpen by rememberSaveable { mutableStateOf(false) }
+    val weekend = if (today.dayOfWeek == DayOfWeek.SUNDAY) today
+    else today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY))
+    val shortcuts = listOf(
+        "今天" to today,
+        "明天" to today.plusDays(1),
+        "后天" to today.plusDays(2),
+        "本周末" to weekend,
+    )
     Text(
-        text = if (date.isBlank()) "请选择日期" else "计划日期  $date",
-        color = NightInk.muted,
-        style = MaterialTheme.typography.labelSmall,
+        text = "安排日期：${date.ifBlank { "请选择日期" }}",
+        color = TextSecondary,
+        style = MaterialTheme.typography.labelMedium,
     )
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        FilterChip(date == today.toString(), { onSelect(today.toString()) }, { Text("今天") })
-        FilterChip(date == tomorrow, { onSelect(tomorrow) }, { Text("明天") })
-        TextButton(onClick = {
-            val initial = try {
-                LocalDate.parse(date)
-            } catch (_: DateTimeParseException) {
-                today
-            }
-            DatePickerDialog(
-                context,
-                { _, year, month, day -> onSelect(LocalDate.of(year, month + 1, day).toString()) },
-                initial.year, initial.monthValue - 1, initial.dayOfMonth,
-            ).show()
-        }) { Text("选日期") }
+        shortcuts.forEach { (label, target) ->
+            val isoDate = target.toString()
+            FilterChip(date == isoDate, { onSelect(isoDate) }, { Text(label) })
+        }
+        FilterChip(
+            selected = date.isNotBlank() && shortcuts.none { it.second.toString() == date },
+            onClick = { customOpen = true },
+            label = { Text("自选日期") },
+        )
+    }
+    if (customOpen) {
+        NightDatePicker(todoDateOr(date, today), onDismiss = { customOpen = false }) {
+            customOpen = false
+            onSelect(it.toString())
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun NightDatePicker(initial: LocalDate, onDismiss: () -> Unit, onSelect: (LocalDate) -> Unit) {
+    val state = rememberDatePickerState(
+        initialSelectedDateMillis = initial.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+        yearRange = minOf(1, initial.year)..maxOf(9999, initial.year),
+    )
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    state.selectedDateMillis?.let { millis ->
+                        onSelect(Instant.ofEpochMilli(millis).atOffset(ZoneOffset.UTC).toLocalDate())
+                    }
+                },
+                enabled = state.selectedDateMillis != null,
+            ) { Text("确定") }
+        },
+        dismissButton = { TextButton(onDismiss) { Text("取消") } },
+        colors = androidx.compose.material3.DatePickerDefaults.colors(containerColor = SurfaceElevated),
+    ) {
+        DatePicker(state = state)
     }
 }

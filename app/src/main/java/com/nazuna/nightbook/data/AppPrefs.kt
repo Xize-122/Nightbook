@@ -31,6 +31,13 @@ data class AgentModel(
     val displayName: String,
 )
 
+internal data class CharacterPersona(
+    val name: String,
+    val userAddress: String,
+    val style: String,
+    val constraints: String,
+)
+
 /** The two independent local artwork slots. Their persisted names are part of the data contract. */
 enum class ImageSlot(
     internal val filename: String,
@@ -204,18 +211,30 @@ class AppPrefs(context: Context) {
             return plan
         }
         set(plan) {
-            store.edit().putString("summaryPlan", encodeSummaryPlan(plan))
-                .putLong("summaryCursor", System.currentTimeMillis())
-                .apply()
+            synchronized(summaryPlanLock) {
+                store.edit().putString("summaryPlan", encodeSummaryPlan(plan))
+                    .putLong("summaryCursor", System.currentTimeMillis())
+                    .apply()
+            }
         }
 
     var summaryCursor: Long
         get() = store.getLong("summaryCursor", 0)
         set(value) = store.edit().putLong("summaryCursor", value).apply()
 
-    var summaryRetry: Long
-        get() = store.getLong("summaryRetry", 0)
-        set(value) = store.edit().putLong("summaryRetry", value).apply()
+    internal fun advanceSummaryCursor(plan: SummaryPlan, through: Long) {
+        synchronized(summaryPlanLock) {
+            if (summaryPlan == plan && through > summaryCursor) summaryCursor = through
+        }
+    }
+
+    internal fun summaryWindowRetryAt(id: String): Long = store.getLong("summaryWindowRetry:$id", 0)
+
+    internal fun setSummaryWindowRetryAt(id: String, at: Long) {
+        val key = "summaryWindowRetry:$id"
+        if (at > 0) store.edit().putLong(key, at).apply()
+        else if (store.contains(key)) store.edit().remove(key).apply()
+    }
 
     var screenshotMode: String
         get() = store.getString("screenshotMode", "PROMPT") ?: "PROMPT"
@@ -315,7 +334,7 @@ class AppPrefs(context: Context) {
     /** Only a fully persisted review may advance the cutoff and clear the fallback state. */
     fun markReviewSucceeded(cutoffMillis: Long) {
         store.edit()
-            .putLong(KEY_LAST_REVIEW_CUTOFF, cutoffMillis)
+            .putLong(KEY_LAST_REVIEW_CUTOFF, maxOf(store.getLong(KEY_LAST_REVIEW_CUTOFF, 0L), cutoffMillis))
             .putBoolean(KEY_REVIEW_FAILED, false)
             .putString(KEY_REVIEW_FAILURE_REASON, "")
             .apply()
@@ -404,6 +423,25 @@ class AppPrefs(context: Context) {
     }
 
     // ----- Persona / long-term impression / biweekly anchor -----
+
+    internal var characterPersona: CharacterPersona
+        get() {
+            val values = store.all
+            return CharacterPersona(
+                name = (values["characterName"] as? String).orEmpty().ifBlank { "七草荠" },
+                userAddress = (values["characterUserAddress"] as? String).orEmpty().ifBlank { "西泽" },
+                style = (values["characterStyle"] as? String).orEmpty(),
+                constraints = (values["characterConstraints"] as? String).orEmpty(),
+            )
+        }
+        set(persona) {
+            store.edit()
+                .putString("characterName", persona.name.trim().take(40))
+                .putString("characterUserAddress", persona.userAddress.trim().take(40))
+                .putString("characterStyle", persona.style.trim().take(300))
+                .putString("characterConstraints", persona.constraints.trim().take(300))
+                .apply()
+        }
 
     /** User's optional extra Nazuna lines, appended to the system persona by later batches. */
     var userCustomQuotes: String
@@ -669,6 +707,7 @@ class AppPrefs(context: Context) {
 
     private companion object {
         const val PREFS_NAME = "nightbook"
+        val summaryPlanLock = Any()
         const val KEY_API_BASE_URL = "apiBaseUrl"
         const val KEY_API_KEY = "apiKey"
         const val KEY_MODEL_NAME = "modelName"

@@ -2,12 +2,19 @@ package com.nazuna.nightbook.ui.screens
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.text.ClickableText
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedTextField
@@ -18,31 +25,81 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.nazuna.nightbook.data.NightbookDao
+import com.nazuna.nightbook.data.DailyReviewEntity
 import com.nazuna.nightbook.data.NotifLogEntity
 import com.nazuna.nightbook.data.NotificationParser
+import com.nazuna.nightbook.data.PhasedReviewEntity
+import com.nazuna.nightbook.data.ReviewMode
 import com.nazuna.nightbook.data.TodoEntity
 import com.nazuna.nightbook.data.TransactionEntity
 import com.nazuna.nightbook.ui.NightInk
+import com.nazuna.nightbook.ui.DangerCrimson
+import com.nazuna.nightbook.ui.NazunaViolet
+import com.nazuna.nightbook.ui.SurfaceElevated
 import com.nazuna.nightbook.ui.ThoughtDisclosure
+import com.nazuna.nightbook.ui.decodeTaskList
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 internal data class TimelineItem(val id: String, val time: Long, val label: String, val open: () -> Unit)
+
+internal sealed interface ReviewKey {
+    data class Daily(val date: String) : ReviewKey
+    data class Phased(val id: Long) : ReviewKey
+}
+
 internal data class ReviewTrace(
     val label: String, val summary: String, val references: String?, val start: Long?, val end: Long?,
     val reasoning: String = "", val metrics: String? = null,
     val taskGroups: List<Pair<String, List<String>>> = emptyList(),
-)
+    val key: ReviewKey? = null,
+    val title: String = "",
+    val userNote: String = "",
+    val tableName: String? = null,
+) {
+    val displayTitle: String get() = title.ifBlank { label }
+}
+
+internal fun DailyReviewEntity.toTrace(): ReviewTrace {
+    val label = if (reviewType == "BIWEEKLY") "双周复盘" else "全天复盘"
+    val expense = String.format(Locale.ROOT, "%.2f", totalExpense)
+    return ReviewTrace(
+        "$label · $date", summary, sources, coverageStart, coverageEnd, reasoningContent,
+        metrics = "支出 ¥$expense · 亮屏 $screenMinutes 分钟 · 解锁 $unlockCount 次\n" +
+            "首次亮屏 ${firstWakeTime.ifBlank { "—" }} · 凌晨亮屏 $lateNightMinutes 分钟",
+        key = ReviewKey.Daily(date), title = title, userNote = userNote,
+    )
+}
+
+internal fun PhasedReviewEntity.toTrace(): ReviewTrace {
+    val workbook = reviewMode == ReviewMode.WORKBOOK.name || !tableName.isNullOrBlank()
+    return ReviewTrace(
+        label = tableName?.takeIf { it.isNotBlank() } ?: if (workbook) "工作表复盘" else "阶段复盘",
+        summary = summary, references = sources,
+        start = startMillis.takeUnless { workbook }, end = endMillis.takeUnless { workbook },
+        reasoning = reasoningContent,
+        taskGroups = listOf(
+            "优先处理" to decodeTaskList(immediateTasks),
+            "稍后跟进" to decodeTaskList(laterTasks),
+            "仅供参考" to decodeTaskList(infoOnly),
+        ),
+        key = ReviewKey.Phased(id), title = title, userNote = userNote, tableName = tableName,
+    )
+}
 
 @Composable
 internal fun BillFilter(label: String, options: List<String>, selected: String, onSelect: (String) -> Unit) {
@@ -55,10 +112,14 @@ internal fun BillFilter(label: String, options: List<String>, selected: String, 
 
 @Composable
 internal fun ReviewTraceDialog(
-    dao: NightbookDao, row: ReviewTrace, close: () -> Unit,
+    dao: NightbookDao, initial: ReviewTrace, close: () -> Unit,
     openBill: (TransactionEntity) -> Unit, openTodo: (TodoEntity) -> Unit,
+    onNotify: (String) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
+    var row by remember(initial) { mutableStateOf(initial) }
+    var editing by remember(initial.key) { mutableStateOf(false) }
+    var deleting by remember(initial.key) { mutableStateOf(false) }
     val refs = remember(row.references) {
         row.references?.let { runCatching { JSONObject(it) }.getOrNull() }
     }
@@ -103,12 +164,24 @@ internal fun ReviewTraceDialog(
     }
     AlertDialog(
         onDismissRequest = close,
-        title = { Text(row.label) },
+        containerColor = SurfaceElevated,
+        title = {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(row.displayTitle, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                if (row.key != null) ReviewActionButtons(onEdit = { editing = true }, onDelete = { deleting = true })
+            }
+        },
         text = {
-            Column(Modifier.heightIn(max = 475.dp).verticalScroll(rememberScrollState())) {
-                if (row.start != null && row.end != null) {
-                    Text("覆盖 ${date.format(Instant.ofEpochMilli(row.start))} 至 ${date.format(Instant.ofEpochMilli(row.end))}", color = NightInk.muted)
+            Column(Modifier.heightIn(max = 475.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val start = row.start
+                val end = row.end
+                if (start != null && end != null) {
+                    Text("覆盖 ${date.format(Instant.ofEpochMilli(start))} 至 ${date.format(Instant.ofEpochMilli(end))}", color = NightInk.muted)
                 }
+                row.tableName?.takeIf { it.isNotBlank() }?.let { Text("工作表 · $it", color = NightInk.muted) }
+                if (row.userNote.isNotBlank()) Text(row.userNote, color = NazunaViolet,
+                    style = MaterialTheme.typography.bodyMedium)
                 row.metrics?.let { Text(it, color = NightInk.muted, style = MaterialTheme.typography.bodySmall) }
                 ClickableText(linkedSummary, style = MaterialTheme.typography.bodyMedium.copy(color = NightInk.text)) { offset ->
                     linkedSummary.getStringAnnotations(offset, offset).firstOrNull()?.let { link ->
@@ -120,7 +193,7 @@ internal fun ReviewTraceDialog(
                     tasks.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
                 }
                 ThoughtDisclosure(row.reasoning)
-                if (refs == null) Text("该记录没有保存来源清单。", color = NightInk.muted)
+                if (refs == null && row.tableName.isNullOrBlank()) Text("该记录没有保存来源清单。", color = NightInk.muted)
                 feedback?.let { Text(it, color = NightInk.warning) }
                 selection?.let { log ->
                     Text("${log.appName} · ${log.title}")
@@ -146,5 +219,95 @@ internal fun ReviewTraceDialog(
             }
         },
         confirmButton = { TextButton(close) { Text("关闭") } },
+    )
+    if (editing) {
+        ReviewMetaDialog(dao, row, onDismiss = { editing = false }) {
+            row = it
+            editing = false
+            onNotify("复盘已更新。")
+        }
+    }
+    if (deleting) {
+        ReviewDeleteDialog(dao, row, onDismiss = { deleting = false }) {
+            deleting = false
+            close()
+            onNotify("复盘已删除。")
+        }
+    }
+}
+
+@Composable
+internal fun ReviewActionButtons(onEdit: () -> Unit, onDelete: () -> Unit) {
+    IconButton(onEdit) { Icon(Icons.Outlined.Edit, contentDescription = "编辑复盘标题与备注", tint = NazunaViolet) }
+    IconButton(onDelete) { Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除复盘", tint = DangerCrimson) }
+}
+
+@Composable
+internal fun ReviewDeleteDialog(
+    dao: NightbookDao, row: ReviewTrace, onDismiss: () -> Unit, onDeleted: () -> Unit,
+) {
+    val key = row.key ?: return
+    DeleteConfirmationDialog(
+        title = "删除复盘",
+        message = "删除「${row.displayTitle}」？",
+        onDismiss = onDismiss,
+        delete = {
+            when (key) {
+                is ReviewKey.Daily -> dao.deleteDailyReview(key.date)
+                is ReviewKey.Phased -> dao.deletePhasedReviewCleanly(key.id)
+            }
+        },
+        onDeleted = onDeleted,
+    )
+}
+
+@Composable
+internal fun ReviewMetaDialog(
+    dao: NightbookDao, row: ReviewTrace, onDismiss: () -> Unit, onSaved: (ReviewTrace) -> Unit,
+) {
+    val key = row.key ?: return
+    val scope = rememberCoroutineScope()
+    var title by rememberSaveable(key) { mutableStateOf(row.title) }
+    var note by rememberSaveable(key) { mutableStateOf(row.userNote) }
+    var saving by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        containerColor = SurfaceElevated,
+        title = { Text("编辑复盘") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    title, { title = it.take(100) }, label = { Text("标题") },
+                    placeholder = { Text(row.label) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(note, { note = it.take(240) }, label = { Text("备注") },
+                    maxLines = 4, modifier = Modifier.fillMaxWidth())
+                if (failed) Text("保存失败，请重试。", color = DangerCrimson)
+            }
+        },
+        dismissButton = { TextButton(onDismiss, enabled = !saving) { Text("取消") } },
+        confirmButton = {
+            TextButton(enabled = !saving, onClick = {
+                saving = true
+                failed = false
+                val revised = row.copy(title = title.trim(), userNote = note.trim())
+                scope.launch {
+                    try {
+                        val changed = when (key) {
+                            is ReviewKey.Daily -> dao.updateDailyReviewMeta(key.date, revised.title, revised.userNote)
+                            is ReviewKey.Phased -> dao.updatePhasedReviewMeta(key.id, revised.title, revised.userNote)
+                        }
+                        if (changed == 1) onSaved(revised) else failed = true
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        failed = true
+                    } finally {
+                        saving = false
+                    }
+                }
+            }) { Text(if (saving) "保存中" else "保存") }
+        },
     )
 }

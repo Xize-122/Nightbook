@@ -18,8 +18,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PhasedReviewEntity::class,
         SummaryWindowEntity::class,
         ScreenshotEntity::class,
+        DualProfileEntryEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class NightbookDatabase : RoomDatabase() {
@@ -141,6 +142,41 @@ abstract class NightbookDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE daily_reviews ADD COLUMN title TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE daily_reviews ADD COLUMN userNote TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE phased_reviews ADD COLUMN title TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE phased_reviews ADD COLUMN userNote TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE phased_reviews ADD COLUMN reviewMode TEXT NOT NULL DEFAULT 'PHASED'")
+                db.execSQL(
+                    "UPDATE phased_reviews SET reviewMode = 'WORKBOOK' " +
+                        "WHERE tableName IS NOT NULL AND TRIM(tableName) != ''",
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS dual_profile_entries (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        profileSide TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        content TEXT NOT NULL,
+                        enabled INTEGER NOT NULL DEFAULT 1,
+                        weight INTEGER NOT NULL DEFAULT 0,
+                        createdAt INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_dual_profile_entries_profileSide_enabled " +
+                        "ON dual_profile_entries(profileSide, enabled)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_dual_profile_entries_updatedAt ON dual_profile_entries(updatedAt)",
+                )
+            }
+        }
+
         fun get(context: Context): NightbookDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -148,7 +184,7 @@ abstract class NightbookDatabase : RoomDatabase() {
                     NightbookDatabase::class.java,
                     DATABASE_NAME,
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .build()
                     .also { instance = it }
             }

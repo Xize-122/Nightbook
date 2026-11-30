@@ -10,6 +10,7 @@ import com.nazuna.nightbook.data.Ledger
 import com.nazuna.nightbook.data.SummaryWindowEntity
 import com.nazuna.nightbook.data.NightbookDatabase
 import com.nazuna.nightbook.data.NotifLogEntity
+import com.nazuna.nightbook.data.ReviewMode
 import com.nazuna.nightbook.data.SmartBillParser
 import com.nazuna.nightbook.data.TodoEntity
 import com.nazuna.nightbook.data.PhasedReviewEntity
@@ -97,10 +98,25 @@ data class PhasedReviewResult(
     val laterDrafts: List<TodoEntity>,
     val infoOnly: List<String>,
     val reasoningContent: String,
+    val title: String,
+    val userNote: String,
     val sources: String? = null,
+    val tableName: String? = null,
 ) {
     val immediateTasks get() = immediateDrafts.map { it.title }
     val laterTasks get() = laterDrafts.map { it.title }
+
+    internal fun toEntity(start: Long, end: Long, modelId: String, createdAt: Long): PhasedReviewEntity =
+        PhasedReviewEntity(
+            startMillis = if (tableName == null) start else createdAt,
+            endMillis = if (tableName == null) end else createdAt,
+            summary = summary,
+            reasoningContent = reasoningContent, immediateTasks = JSONArray(immediateTasks).toString(),
+            laterTasks = JSONArray(laterTasks).toString(), infoOnly = JSONArray(infoOnly).toString(),
+            modelId = modelId, createdAt = createdAt, sources = sources, tableName = tableName,
+            title = title, userNote = userNote,
+            reviewMode = if (tableName == null) ReviewMode.PHASED.name else ReviewMode.WORKBOOK.name,
+        )
 }
 
 data class BreakdownStep(
@@ -147,6 +163,19 @@ object LlmReviewClient {
 
     private val timeFormatter = DateTimeFormatter.ofPattern("HH:mm")
     private val dateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+    private val reviewDayFormatter = DateTimeFormatter.ofPattern("MM-dd", Locale.ROOT)
+
+    private suspend fun liveSystemPrompt(
+        context: Context,
+        prefs: AppPrefs,
+        mode: NazunaPrompts.Mode,
+        contract: String,
+    ): String = NazunaPrompts.buildSystemPrompt(
+        mode = mode,
+        outputContract = contract,
+        customQuotes = prefs.userCustomQuotes,
+        liveProfile = DualProfileContextBuilder.buildLivePromptBlock(context),
+    )
 
     // ---------------------------------------------------------------------
     // Strong-JSON tools
@@ -235,15 +264,11 @@ object LlmReviewClient {
         }
         val app = context.applicationContext
         val prefs = AppPrefs(app)
-        val systemPrompt = NazunaPrompts.buildSystemPrompt(
-            mode = NazunaPrompts.Mode.CHAT,
-            outputContract = CHAT_CONTRACT,
-            customQuotes = prefs.userCustomQuotes,
-        )
+        val systemPrompt = liveSystemPrompt(app, prefs, NazunaPrompts.Mode.CHAT, CHAT_CONTRACT)
         val userBlock = buildString {
             val table = attachedTableMd?.trim().orEmpty()
             if (table.isNotEmpty()) {
-                appendLine("【西沢自己附上的工作表】")
+                appendLine("【用户附上的工作表】")
                 appendLine(table.take(MAX_TABLE_CHARS))
                 appendLine()
             }
@@ -268,15 +293,19 @@ object LlmReviewClient {
         attachedTableMd: String? = null,
         screen: Boolean = true,
         zone: ZoneId = ZoneId.systemDefault(),
+        tableName: String? = null,
     ): PhasedReviewResult = withContext(Dispatchers.IO) {
-        if (endTime <= startTime) throw AiException("阶段复盘的时间范围不对。")
         val app = context.applicationContext
         val prefs = AppPrefs(app)
+        if (attachedTableMd != null) {
+            return@withContext runWorkbookReview(app, prefs, tableName, attachedTableMd, zone)
+        }
+        if (endTime <= startTime) throw AiException("阶段复盘的时间范围不对。")
         val dao = NightbookDatabase.get(app).dao()
         if (screen) AiMessageFilter.screenPending(app, maxBatches = 3, start = startTime, end = endTime)
-        val notifications = dao.notifLogsInRange(startTime, endTime)
-        val transactions = dao.transactionsInRange(startTime, endTime)
-            .filter { it.status != "IGNORED" }
+        val captured = dao.notifLogsInRange(startTime, endTime)
+        val notifications = reviewNotifications(captured)
+        val transactions = reviewTransactions(dao.transactionsInRange(startTime, endTime))
         val digest = summarizeNotifications(app, prefs, notifications, zone)
         val prompt = buildPhasedPrompt(
             digest = digest,
@@ -286,13 +315,8 @@ object LlmReviewClient {
             notifications = notifications,
             transactions = transactions,
             impression = prefs.userImpressionProfile,
-            tableMd = attachedTableMd,
         )
-        val systemPrompt = NazunaPrompts.buildSystemPrompt(
-            mode = NazunaPrompts.Mode.WINDOWED,
-            outputContract = PHASED_REVIEW_CONTRACT,
-            customQuotes = prefs.userCustomQuotes,
-        )
+        val systemPrompt = liveSystemPrompt(app, prefs, NazunaPrompts.Mode.WINDOWED, PHASED_REVIEW_CONTRACT)
         val output = callChat(
             context = app,
             prefs = prefs,
@@ -300,11 +324,33 @@ object LlmReviewClient {
             userText = prompt,
             temperature = 0.75,
         )
-        val parsed = parsePhasedReview(output.content, output.reasoningContent, notifications.associateBy { it.id }, zone)
-        parsed.copy(
-            summary = withCoverage(parsed.summary, startTime, notifications, prefs),
-            sources = reviewSources(notifications, transactions, emptyList()),
+        val parsed = parsePhasedReview(
+            output, captured.associateBy { it.id }, zone,
+            prefix = "[阶段 ${formatTime(startTime, zone)}-${formatTime(endTime, zone)}]",
         )
+        parsed.copy(
+            summary = withCoverage(parsed.summary, startTime, captured, prefs),
+            sources = reviewSources(notifications, transactions.take(MAX_TRANSACTION_LINES), emptyList()),
+        )
+    }
+
+    private suspend fun runWorkbookReview(
+        app: Context,
+        prefs: AppPrefs,
+        tableName: String?,
+        markdown: String,
+        zone: ZoneId,
+    ): PhasedReviewResult {
+        val name = tableName?.takeIf { it.isNotBlank() } ?: "未命名文件"
+        val systemPrompt = liveSystemPrompt(app, prefs, NazunaPrompts.Mode.WORKBOOK, WORKBOOK_REVIEW_CONTRACT)
+        val output = callChat(
+            context = app,
+            prefs = prefs,
+            systemPrompt = systemPrompt,
+            userText = buildWorkbookReviewPrompt(name, markdown),
+            temperature = 0.65,
+        )
+        return parsePhasedReview(output, emptyMap(), zone, prefix = "[工作表]", tableName = name)
     }
 
     /**
@@ -365,11 +411,7 @@ object LlmReviewClient {
             else feedback.forEach { appendLine("- ${it.title}：${statusText(it.status)}") }
             appendLine("请先诊断核心瓶颈，再按可执行阶段重算拆解。")
         }
-        val systemPrompt = NazunaPrompts.buildSystemPrompt(
-            mode = NazunaPrompts.Mode.GUIDED,
-            outputContract = BREAKDOWN_CONTRACT,
-            customQuotes = prefs.userCustomQuotes,
-        )
+        val systemPrompt = liveSystemPrompt(app, prefs, NazunaPrompts.Mode.GUIDED, BREAKDOWN_CONTRACT)
         val output = callChat(
             context = app,
             prefs = prefs,
@@ -452,6 +494,16 @@ object LlmReviewClient {
         }
 
         try {
+            if (attachedTableMd != null) {
+                val workbook = runWorkbookReview(app, prefs, tableName, attachedTableMd, zone)
+                val now = System.currentTimeMillis()
+                val dao = NightbookDatabase.get(app).dao()
+                dao.saveManualStage(
+                    workbook.toEntity(now, now, prefs.activeModelId, now),
+                    workbook.immediateDrafts + workbook.laterDrafts,
+                )
+                return@withContext ReviewOutcome.Success(0.0, now)
+            }
             val windowEnd = window?.end?.toEpochMilli() ?: System.currentTimeMillis()
             val reviewDate = window?.reportDate ?: Instant.ofEpochMilli(windowEnd).atZone(zone).toLocalDate()
             val windowStart = window?.start?.toEpochMilli() ?: reviewDate.atStartOfDay(zone).toInstant().toEpochMilli()
@@ -459,9 +511,9 @@ object LlmReviewClient {
             val dao = NightbookDatabase.get(app).dao()
             AiMessageFilter.screenPending(app, maxBatches = 3, start = windowStart, end = windowEnd)
             val phone = PhoneStatsCollector.collect(app, windowStart, windowEnd, zone)
-            val notifications = dao.notifLogsInRange(windowStart, windowEnd)
-            val transactions = dao.transactionsInRange(windowStart, windowEnd)
-                .filter { it.status != "IGNORED" }
+            val captured = dao.notifLogsInRange(windowStart, windowEnd)
+            val notifications = reviewNotifications(captured)
+            val transactions = reviewTransactions(dao.transactionsInRange(windowStart, windowEnd))
             val unfinishedTodos = dao.todosInRange(reviewDate.toString(), tomorrow.toString())
             val digest = summarizeNotifications(app, prefs, notifications, zone)
             val stages = dao.summaryWindows(reviewDate.toString()).mapNotNull { stage ->
@@ -493,14 +545,9 @@ object LlmReviewClient {
                 feedback = feedback,
                 impression = prefs.userImpressionProfile,
                 totalExpense = totalExpense,
-                attachedTableMd = attachedTableMd,
                 zone = zone,
             )
-            val system = NazunaPrompts.buildSystemPrompt(
-                mode = NazunaPrompts.Mode.REVIEW,
-                outputContract = DAILY_REVIEW_CONTRACT,
-                customQuotes = prefs.userCustomQuotes,
-            )
+            val system = liveSystemPrompt(app, prefs, NazunaPrompts.Mode.REVIEW, DAILY_REVIEW_CONTRACT)
             val output = callChat(
                 context = app,
                 prefs = prefs,
@@ -508,12 +555,14 @@ object LlmReviewClient {
                 userText = userPrompt,
                 temperature = 0.8,
             )
-            val parsed = parseDailyReview(output.content)
+            val parsed = parseReviewResponse(
+                output.content, "[全天 ${reviewDate.format(reviewDayFormatter)}]", "全天进展与待办回顾",
+            )
 
-            val messages = notifications.associateBy { it.id }
+            val messages = captured.associateBy { it.id }
             val newTodos = buildList {
-                addAll(parsed.workTodos.map { it.toEntity("WORK", messages, zone) })
-                addAll(parsed.lifeTodos.map { it.toEntity("LIFE", messages, zone) })
+                addAll(parseTodoDrafts(parsed.payload.optJSONArray("work_todos")).map { it.toEntity("WORK", messages, zone) })
+                addAll(parseTodoDrafts(parsed.payload.optJSONArray("life_todos")).map { it.toEntity("LIFE", messages, zone) })
             }
 
             val review = DailyReviewEntity(
@@ -523,25 +572,17 @@ object LlmReviewClient {
                 firstWakeTime = phone.firstWakeTime,
                 lateNightMinutes = phone.lateNightMinutes,
                 totalExpense = totalExpense,
-                summary = withCoverage(parsed.summary, windowStart, notifications, prefs),
+                summary = withCoverage(parsed.summary, windowStart, captured, prefs),
                 createdAt = windowEnd,
                 reasoningContent = output.reasoningContent.take(MAX_REASONING_CHARS),
                 reviewType = "DAILY",
                 coverageStart = windowStart, coverageEnd = windowEnd,
-                sources = reviewSources(notifications, transactions, unfinishedTodos),
+                sources = reviewSources(notifications, transactions.take(MAX_TRANSACTION_LINES), unfinishedTodos),
+                title = parsed.title, userNote = parsed.userNote,
             )
 
             try {
-                if (tableName != null) {
-                    dao.saveManualStage(PhasedReviewEntity(
-                        startMillis = windowStart, endMillis = windowEnd,
-                        summary = review.summary, reasoningContent = review.reasoningContent,
-                        immediateTasks = JSONArray(newTodos.filter { it.date == review.date }.map { it.title }).toString(),
-                        laterTasks = JSONArray(newTodos.filter { it.date != review.date }.map { it.title }).toString(),
-                        infoOnly = "[]", modelId = prefs.activeModelId, createdAt = System.currentTimeMillis(),
-                        sources = review.sources, tableName = tableName,
-                    ), newTodos)
-                } else if (window == null) dao.saveNightlyReview(review, newTodos)
+                if (window == null) dao.saveNightlyReview(review, newTodos)
                 else dao.finishDaily(SummaryWindowEntity(window.id, review.date, "DAILY",
                     windowStart, windowEnd, "SAVED"), review, newTodos)
             } catch (error: Exception) {
@@ -552,15 +593,12 @@ object LlmReviewClient {
             runCatching { dao.cleanupOldNotifLogs() }
                 .onFailure { Log.w(TAG, "Post-review notification cleanup failed", it) }
 
-            if (tableName != null) return@withContext ReviewOutcome.Success(totalExpense, windowEnd)
-
             runCatching {
                 settleBiweeklyIfDue(
                     context = app,
                     prefs = prefs,
                     dao = dao,
                     review = review,
-                    attachedTableMd = attachedTableMd,
                     zone = zone,
                 )
             }.onFailure {
@@ -587,7 +625,6 @@ object LlmReviewClient {
         prefs: AppPrefs,
         dao: com.nazuna.nightbook.data.NightbookDao,
         review: DailyReviewEntity,
-        attachedTableMd: String?,
         zone: ZoneId,
     ) {
         val reviewDate = LocalDate.parse(review.date)
@@ -640,17 +677,8 @@ object LlmReviewClient {
             appendLine()
             appendLine("【用户长期印象档案】")
             appendLine(prefs.userImpressionProfile.ifBlank { "暂无，请从这 14 天里谨慎建立。" })
-            if (!attachedTableMd.isNullOrBlank()) {
-                appendLine()
-                appendLine("【可选工作表】")
-                appendLine(attachedTableMd.take(MAX_TABLE_CHARS))
-            }
         }
-        val system = NazunaPrompts.buildSystemPrompt(
-            mode = NazunaPrompts.Mode.REVIEW,
-            outputContract = BIWEEKLY_CONTRACT,
-            customQuotes = prefs.userCustomQuotes,
-        )
+        val system = liveSystemPrompt(context, prefs, NazunaPrompts.Mode.REVIEW, BIWEEKLY_CONTRACT)
         val output = callChat(
             context = context,
             prefs = prefs,
@@ -964,7 +992,6 @@ object LlmReviewClient {
         feedback: List<TodoEntity>,
         impression: String,
         totalExpense: Double,
-        attachedTableMd: String?,
         zone: ZoneId,
     ): String = buildString {
         appendLine("复盘归属日 $reviewDate，复盘窗口：${formatDateTime(windowStart, zone)} 至 ${formatDateTime(windowEnd, zone)}（左闭右开）")
@@ -993,12 +1020,7 @@ object LlmReviewClient {
         if (transactions.isEmpty()) {
             appendLine("- 暂未捕获到账单")
         } else {
-            transactions.take(MAX_TRANSACTION_LINES).asReversed().forEach { item ->
-                appendLine(
-                    "- [T${item.id}] ${formatTime(item.timestamp, zone)} ${if (item.type == "INCOME") "收入" else "支出"} " +
-                        "¥${money(item.amount)} ${item.merchant}（${item.category}/${item.channel}/${statusText(item.status)}）",
-                )
-            }
+            transactions.take(MAX_TRANSACTION_LINES).asReversed().forEach { appendLine(transactionLine(it, zone)) }
         }
         appendLine()
         appendLine("【通知摘要（本地已脱敏）】事实结论请附相应 [N编号]、[T编号] 或 [D编号]，仅引用输入中存在的编号。")
@@ -1032,9 +1054,6 @@ object LlmReviewClient {
         appendLine()
         appendLine("【用户长期印象档案】")
         appendLine(impression.ifBlank { "暂无，请在本次复盘中谨慎补充。" })
-        appendLine()
-        appendLine("【可选工作表】")
-        appendLine(attachedTableMd?.take(MAX_TABLE_CHARS)?.ifBlank { "未挂载" } ?: "未挂载")
     }
 
     private fun buildPhasedPrompt(
@@ -1045,7 +1064,6 @@ object LlmReviewClient {
         notifications: List<NotifLogEntity>,
         transactions: List<TransactionEntity>,
         impression: String,
-        tableMd: String?,
     ): String = buildString {
         appendLine("【严格时间窗】${formatDateTime(startTime, zone)} 至 ${formatDateTime(endTime, zone)}")
         appendLine("区间口径：包含开始时刻，不包含结束时刻。")
@@ -1058,37 +1076,30 @@ object LlmReviewClient {
         val totals = Ledger.totals(transactions)
         appendLine("【窗口内账单（${transactions.size} 笔）】已确认支出 ${money(Ledger.yuan(totals.expense))} 元，个人承担 ${money(Ledger.yuan(totals.personal))} 元")
         if (transactions.isEmpty()) appendLine("无")
-        else transactions.take(MAX_TRANSACTION_LINES).forEach {
-            appendLine(
-                "- [T${it.id}] ${formatTime(it.timestamp, zone)} ${if (it.type == "INCOME") "收入" else "支出"} " +
-                    "¥${money(it.amount)} ${it.merchant}（${it.category}/${it.channel}/${statusText(it.status)}）",
-            )
-        }
+        else transactions.take(MAX_TRANSACTION_LINES).forEach { appendLine(transactionLine(it, zone)) }
         appendLine()
         appendLine("【用户长期印象档案（只作语气与长期模式参考）】")
         appendLine(impression.ifBlank { "暂无" })
         appendLine()
-        appendLine("【西沢主动附上的工作表（仅作交叉核对，不代表窗口内每个时刻都发生过）】")
-        appendLine(tableMd?.take(MAX_TABLE_CHARS)?.ifBlank { "未挂载" } ?: "未挂载")
-        appendLine()
         appendLine("如果窗口内证据不足，就明确说看不出，不要用窗口外的内容补全，也不要把这段说成全天或整日。")
+    }
+
+    private fun transactionLine(item: TransactionEntity, zone: ZoneId): String {
+        val type = if (item.type == "INCOME") "收入" else "支出"
+        val note = item.note.takeIf { it.isNotBlank() }?.let { " 备注 $it" }.orEmpty()
+        return "- [T${item.id}] ${formatTime(item.timestamp, zone)} $type ¥${money(item.amount)} " +
+            "${item.merchant}（${item.category}/${item.channel}/${statusText(item.status)}）$note"
     }
 
     // ---------------------------------------------------------------------
     // Parsing helpers
     // ---------------------------------------------------------------------
 
-    private data class DailyParsed(
+    private data class ParsedReview(
         val summary: String,
-        val workTodos: List<TodoDraft>,
-        val lifeTodos: List<TodoDraft>,
-    )
-
-    private data class ReviewSections(
-        val range: String,
-        val data: List<String>,
-        val facts: List<String>,
-        val analysis: List<String>,
+        val title: String,
+        val userNote: String,
+        val payload: JSONObject,
     )
 
     private data class TodoDraft(
@@ -1110,63 +1121,43 @@ object LlmReviewClient {
         }
     }
 
-    private fun parseDailyReview(content: String): DailyParsed {
-        val obj = extractJsonObject(content)
-        val greeting = cleanGreeting(obj.optString("greeting"))
-        val review = renderReviewSections(parseReviewSections(obj, "每日复盘"))
-        return DailyParsed(
-            summary = composeMechanicalReview(greeting, review),
-            workTodos = parseTodoDrafts(obj.optJSONArray("work_todos")),
-            lifeTodos = parseTodoDrafts(obj.optJSONArray("life_todos")),
-        )
-    }
-
-    private fun parseReviewSections(obj: JSONObject, label: String): ReviewSections {
-        val review = obj.optJSONObject("review")
-            ?: throw AiException("${label}缺少固定格式 review 对象，请重试。")
-        val sections = ReviewSections(
-            range = oneLine(review.optString("range"), 500),
-            data = cleanStringArray(review.optJSONArray("data"), 8, 300),
-            facts = cleanStringArray(review.optJSONArray("facts"), 12, 300),
-            analysis = cleanStringArray(review.optJSONArray("analysis"), 6, 500),
-        )
-        if (sections.range.isBlank() &&
-            sections.data.isEmpty() &&
-            sections.facts.isEmpty() &&
-            sections.analysis.isEmpty()
-        ) {
-            throw AiException("${label}的固定格式 review 为空，请重试。")
+    private fun parseReviewResponse(content: String, prefix: String, fallbackTitle: String): ParsedReview {
+        val reply = splitReviewReply(content)
+        if (reply.body.isBlank()) throw AiException("模型没有返回复盘正文，请重试。")
+        val hasJson = reply.body.lineSequence().any { it.trimStart().startsWith("{") }
+        val payload = if (hasJson) extractJsonObject(reply.body) else JSONObject()
+        val summary: String
+        val firstSection: String
+        if (hasJson) {
+            val review = payload.optJSONObject("review") ?: throw AiException("模型没有返回复盘对象，请重试。")
+            fun section(name: String) = (review.opt(name) as? String).orEmpty()
+            val conclusion = oneLine(
+                section("core_conclusion").ifBlank {
+                    cleanStringArray(review.optJSONArray("analysis"), 2, 160).joinToString("；")
+                }, 155,
+            )
+            val progress = oneLine(
+                section("progress_and_anomalies").ifBlank {
+                    listOf(section("range"),
+                        cleanStringArray(review.optJSONArray("data"), 4, 120).joinToString("；"),
+                        cleanStringArray(review.optJSONArray("facts"), 4, 120).joinToString("；"),
+                    ).filter { it.isNotBlank() }.joinToString("；")
+                }, 235,
+            )
+            val actions = oneLine(section("spending_and_tasks"), 220)
+            if (conclusion.isBlank() && progress.isBlank() && actions.isBlank()) {
+                throw AiException("模型返回的复盘内容为空，请重试。")
+            }
+            summary = "【核心结论】\n${conclusion.ifBlank { "无" }}\n\n" +
+                "【关键进展与异常】\n${progress.ifBlank { "无" }}\n\n" +
+                "【收支与待办建议】\n${actions.ifBlank { "无" }}"
+            firstSection = conclusion.ifBlank { progress.ifBlank { actions } }
+        } else {
+            summary = reply.body.take(650).trimEnd()
+            firstSection = summary.lineSequence().map { it.trim().replaceFirst(Regex("^【[^】]+】"), "").trim() }
+                .firstOrNull { it.isNotBlank() }.orEmpty()
         }
-        return sections
-    }
-
-    private fun renderReviewSections(sections: ReviewSections): String = buildString {
-        appendLine("【复盘范围】")
-        appendLine(sections.range.ifBlank { "未提供" })
-        appendLine()
-        appendLine("【数据概览】")
-        if (sections.data.isEmpty()) appendLine("- 无可用数据")
-        else sections.data.forEach { appendLine("- $it") }
-        appendLine()
-        appendLine("【事实明细】")
-        if (sections.facts.isEmpty()) appendLine("- 无")
-        else sections.facts.forEach { appendLine("- $it") }
-        appendLine()
-        appendLine("【分析与结论】")
-        if (sections.analysis.isEmpty()) appendLine("- 证据不足。")
-        else sections.analysis.forEach { appendLine("- $it") }
-    }.trimEnd()
-
-    private fun composeMechanicalReview(greeting: String, review: String): String =
-        cleanGreeting(greeting) + "\n\n" + review
-
-    /** Keep only the first sentence and never let a greeting carry analysis. */
-    private fun cleanGreeting(raw: String): String {
-        val text = raw.replace(Regex("\\s+"), " ").trim()
-        if (text.isBlank()) return "晚上好，西沢。"
-        val end = text.indexOfFirst { it == '。' || it == '！' || it == '？' || it == '!' || it == '?' }
-        val first = if (end >= 0) text.take(end + 1) else text.take(32).trimEnd()
-        return first.ifBlank { "晚上好，西沢。" }
+        return ParsedReview(summary, reply.titleWithPrefix(prefix, fallbackTitle), reply.noteOrFirstSentence(firstSection), payload)
     }
 
     private fun parseTodoDrafts(array: JSONArray?): List<TodoDraft> {
@@ -1239,13 +1230,17 @@ object LlmReviewClient {
     }
 
     private fun parsePhasedReview(
-        content: String, fallbackReasoning: String, messages: Map<Long, NotifLogEntity>, zone: ZoneId,
+        output: ModelOutput,
+        messages: Map<Long, NotifLogEntity>,
+        zone: ZoneId,
+        prefix: String,
+        tableName: String? = null,
     ): PhasedReviewResult {
-        val obj = extractJsonObject(content)
-        val greeting = cleanGreeting(obj.optString("greeting"))
-        val review = renderReviewSections(parseReviewSections(obj, "阶段复盘"))
+        val fallbackTitle = if (tableName == null) "阶段关键进展回顾" else "工作表结构与待办"
+        val parsed = parseReviewResponse(output.content, prefix, fallbackTitle)
+        val obj = parsed.payload
         val reasoning = extractJsonString(obj, "reasoning_content", "reasoning")
-            .ifBlank { fallbackReasoning }
+            .ifBlank { output.reasoningContent }
         val immediate = parseTodoDrafts(obj.optJSONArray("immediate_tasks"))
         val later = parseTodoDrafts(obj.optJSONArray("later_tasks"))
         val workHints = listOf("客户", "会议", "项目", "邮件", "文档", "报销", "合同", "代码", "上线", "同事", "老板", "汇报")
@@ -1257,11 +1252,14 @@ object LlmReviewClient {
         val immediateDrafts = toTodos(immediate, urgent = true)
         val immediateKeys = immediateDrafts.mapTo(hashSetOf()) { it.title to it.date }
         return PhasedReviewResult(
-            summary = composeMechanicalReview(greeting, review),
+            summary = parsed.summary,
             immediateDrafts = immediateDrafts,
             laterDrafts = toTodos(later, urgent = false).filterNot { (it.title to it.date) in immediateKeys },
             infoOnly = cleanStringArray(obj.optJSONArray("info_only"), 12, 120),
             reasoningContent = reasoning.take(MAX_REASONING_CHARS),
+            title = parsed.title,
+            userNote = parsed.userNote,
+            tableName = tableName,
         )
     }
 
@@ -1406,10 +1404,8 @@ object LlmReviewClient {
     ): String {
         if (notifications.isEmpty()) return "这个窗口没有可用的白名单通知，无法据此判断是否发生过其他事件。"
         val sorted = notifications.sortedBy { it.timestamp }
-        val lines = sorted.flatMap { row ->
-            row.content.chunked(800).ifEmpty { listOf("") }.map { chunk ->
-                "[N${row.id}] ${formatDateTime(row.timestamp, zone)} ${row.appName} ${row.title}：$chunk"
-            }
+        val lines = sorted.map { row ->
+            "[N${row.id}] ${formatDateTime(row.timestamp, zone)} ${row.appName} ${row.title}：${row.content}"
         }
         val pending = sorted.count { !it.aiScreened }
         val coverage = "通知来源 ${sorted.size} 条，${pending} 条尚未完成筛选。引用来源时保留 [N编号]。"
@@ -1511,38 +1507,45 @@ object LlmReviewClient {
         - 每条输入通知都必须返回一个 assessment，id 必须原样使用。
     """.trimIndent()
 
+    private val REVIEW_FORMAT = """
+        返回的前两行必须是：
+        TITLE: <8–18 字核心主旨，省略日期前缀和多余标点>
+        NOTE: <不超过 28 字的一句话核心结论>
+        从第三行开始只返回下列合法 JSON 对象，不加 Markdown 围栏、招呼或说明。
+        review 正文控制在 350–650 字，只含核心结论、关键进展与异常、收支与待办建议三个板块。
+        使用中性书面语。严禁逐条复述原始消息、罗列图片文件名或复制长截图备注。
+        核心结论只写 1–2 件最关键的事。保留有信息量的事实，证据不足直接说明，无收支或待办时写“无”。
+    """.trimIndent()
+
+    private val REVIEW_FIELDS = """
+        "review": {
+          "core_conclusion": "核心结论",
+          "progress_and_anomalies": "关键进展与异常",
+          "spending_and_tasks": "收支与待办建议"
+        }
+    """.trimIndent()
+
+    private val TODO_DATE_RULES = """
+        只有来源明确指定绝对期限才填 due_date (YYYY-MM-DD)。
+        通知中的今天、今晚、明天、后天填 relative_due (TODAY/TOMORROW/DAY_AFTER_TOMORROW) 和原通知的 notification_id。
+        无明确期限时日期字段留空。
+    """.trimIndent()
+
     private val DAILY_REVIEW_CONTRACT = """
-        【任务】根据全部输入写今晚的固定格式复盘和明天待办。
-        最终只输出一个 JSON 对象，不要 Markdown 围栏，不要解释，不要输出 summary 字段：
+        【任务】盘点指定全天窗口内的关键进展、收支、手机使用和待办。历史与档案仅用于理解脉络。
+        $REVIEW_FORMAT
         {
-          "greeting": "只写一句七草荠式打招呼，最多24字；不得包含数据、评价、吐槽、建议、安慰或第二句话。",
-          "review": {
-            "range": "中性书面语：复盘日期、过去24小时起止、明天是工作日还是休息日。",
-            "data": [
-              "中性短句：支出、收入、亮屏、解锁、凌晨亮屏、白名单通知、未完成待办等关键数字；2–6条"
-            ],
-            "facts": [
-              "中性短句：按时间列出关键账单、通知与沟通、时间使用、待办变化；0–8条；无则写“无”"
-            ],
-            "analysis": [
-              "中性短句：仅基于输入指出1–3个模式/因果/矛盾，最后一条写明天最该修正的一件事；证据不足写“证据不足”"
-            ]
-          },
+          $REVIEW_FIELDS,
           "work_todos": [
-            {"title": "短、具体、可执行的工作事项", "priority": "HIGH|MEDIUM|LOW", "first_step_hint": "可执行第一步", "due_date": "明确的绝对期限 YYYY-MM-DD 或空字符串", "relative_due": "TODAY|TOMORROW|DAY_AFTER_TOMORROW 或空字符串", "notification_id": 0}
+            {"title": "短、具体的工作事项", "priority": "HIGH|MEDIUM|LOW", "first_step_hint": "可执行第一步", "due_date": "", "relative_due": "", "notification_id": 0}
           ],
           "life_todos": [
-            {"title": "短、具体、可执行的生活事项", "priority": "HIGH|MEDIUM|LOW", "first_step_hint": "可执行第一步", "due_date": "明确的绝对期限 YYYY-MM-DD 或空字符串", "relative_due": "TODAY|TOMORROW|DAY_AFTER_TOMORROW 或空字符串", "notification_id": 0}
+            {"title": "短、具体的生活事项", "priority": "HIGH|MEDIUM|LOW", "first_step_hint": "可执行第一步", "due_date": "", "relative_due": "", "notification_id": 0}
           ]
         }
-        规则：
-        - greeting 之外严禁使用七草荠口吻、角色称呼、第一人称、口头禅、比喻、情绪、吐槽、安慰或建议语气；需要指代用户时写“用户”。
-        - review 的 range 是一个字符串，data/facts/analysis 是字符串数组；每项独立短句，不要自己添加【】标题或项目符号，应用会固定渲染四段标题。
-        - 数字必须与输入一致；只能使用输入里的金额、应用名、通知、待办和工作表；没有证据写“无”或“证据不足”，绝不编造。
-        - work_todos/life_todos 各 0–5 条；没有就输出 []；不要输出 null。
-        - 有明确绝对期限才填 due_date。消息中的今天、今晚、明天、后天用 relative_due，notification_id 填原消息的 N 编号数字，由应用按发送日换算。没有期限时日期字段留空，禁止默认写明天。
-        - 核对已有待办。只有对象、动作、明确期限都相同且没有新要求时才可省略；日期不明、可能改期、重复发生或只是类似时仍输出供用户确认。
-        - first_step_hint 要能让人立刻开始，不能写“努力”“注意一下”。
+        work_todos/life_todos 各 0–5 条，没有则为 []。第一步提示要能直接执行。
+        $TODO_DATE_RULES
+        核对已有待办。只有对象、动作、明确期限都相同且无新要求时才省略。
     """.trimIndent()
 
     private val BIWEEKLY_CONTRACT = """
@@ -1555,37 +1558,33 @@ object LlmReviewClient {
     """.trimIndent()
 
     private val CHAT_CONTRACT = """
-        现在就是自由闲聊。用七草荠本人口吻自然回复西沢，不要输出 JSON，不要客服腔。
-        不要默认总结、复盘、分析、列待办或给行动方案；除非西沢明确要求，否则不要硬把话题拉回工作、账单或熬夜。
-        没有字数、段落、格式限制。可以只回一句、接梗、跑题、反问或安静下来。历史里的旧总结格式不要自动延续。图片/工作表只有西沢主动发来时才讨论。
+        用当前角色口吻自然回复用户，不要输出 JSON，不要客服腔。
+        不要默认总结、复盘、分析或列待办。只有用户明确要求才讨论这些内容。
+        没有字数、段落、格式限制。历史里的旧总结格式不要自动延续。图片或工作表只有用户主动发来时才讨论。
     """.trimIndent()
 
-    private val PHASED_REVIEW_CONTRACT = """
-        最终只输出一个合法 JSON 对象，不要 Markdown 围栏，不要输出 summary 字段：
+    private val WINDOW_REVIEW_FORMAT = """
         {
-          "greeting": "只写一句七草荠式打招呼，最多24字；不得包含数据、评价、吐槽、建议、安慰或第二句话。",
-          "review": {
-            "range": "中性书面语：所选起止时间窗；明确仅代表该窗口，不是全天。",
-            "data": [
-              "中性短句：窗口内通知条数、账单笔数、支出/收入合计等关键数字；2–6条"
-            ],
-            "facts": [
-              "中性短句：窗口内逐条关键事件、通知和账单；0–8条；无则写“无”"
-            ],
-            "analysis": [
-              "中性短句：仅基于窗口内证据的1–3个判断和局限；证据不足写“证据不足”，不得用窗口外内容补全"
-            ]
-          },
+          $REVIEW_FIELDS,
           "immediate_tasks": [{"title": "立刻要办的具体事项", "due_date": "", "relative_due": "", "notification_id": 0}],
           "later_tasks": [{"title": "稍后跟进的具体事项", "due_date": "", "relative_due": "", "notification_id": 0}],
           "info_only": ["只需要知道、不需要行动的信息"]
         }
-        规则：
-        - greeting 之外严禁使用七草荠口吻、角色称呼、第一人称、口头禅、比喻、情绪、吐槽、安慰或建议语气；需要指代用户时写“用户”。
-        - review 的 range 是字符串，data/facts/analysis 是字符串数组；每项独立短句，不要自己添加【】标题或项目符号。
-        - 只分析严格时间窗内标记为窗口内的通知、账单和用户主动附上的工作表；绝不引用窗口外数据、每日复盘或整日摘要。
-        - 三栏各 0–8 条；没有就输出 []；不编造人名、金额或表格内容。窗口内证据不足时在 analysis 说明局限。
-        - 只有来源明确指定期限才填日期。绝对期限填 due_date（YYYY-MM-DD）；今天、今晚、明天、后天填 relative_due（TODAY/TOMORROW/DAY_AFTER_TOMORROW）及消息的 N 编号数字 notification_id；无期限留空。
+        immediate_tasks/later_tasks/info_only 各 0–8 条，没有则为 []。
+    """.trimIndent()
+
+    private val PHASED_REVIEW_CONTRACT = """
+        【任务】只分析指定阶段内的通知和账单，说明时段并引用实际证据。
+        $REVIEW_FORMAT
+        $WINDOW_REVIEW_FORMAT
+        $TODO_DATE_RULES
+    """.trimIndent()
+
+    private val WORKBOOK_REVIEW_CONTRACT = """
+        【任务】解读工作表列结构、关键指标、时间节点、异常或遗漏，提取表内有依据的可执行事项。
+        $REVIEW_FORMAT
+        $WINDOW_REVIEW_FORMAT
+        仅当工作表给出明确绝对期限时填写 due_date。relative_due 留空，notification_id 固定为 0。
     """.trimIndent()
 
     private val BREAKDOWN_CONTRACT = """

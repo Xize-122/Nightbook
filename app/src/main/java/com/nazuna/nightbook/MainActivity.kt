@@ -20,9 +20,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,7 +40,14 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SpaceDashboard
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -54,15 +63,19 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -80,13 +93,24 @@ import com.nazuna.nightbook.review.ReviewScheduler
 import com.nazuna.nightbook.review.SummaryScheduler
 import com.nazuna.nightbook.service.NightNotificationListener
 import com.nazuna.nightbook.service.NightWatchService
+import com.nazuna.nightbook.ui.BeerGold
+import com.nazuna.nightbook.ui.BgObsidian
+import com.nazuna.nightbook.ui.BorderHairline
 import com.nazuna.nightbook.ui.ExpandableActionMenu
+import com.nazuna.nightbook.ui.NazunaViolet
+import com.nazuna.nightbook.ui.NeonRose
+import com.nazuna.nightbook.ui.NightBadge
+import com.nazuna.nightbook.ui.SurfaceElevated
+import com.nazuna.nightbook.ui.SurfaceNight
+import com.nazuna.nightbook.ui.TextPrimary
+import com.nazuna.nightbook.ui.TextSecondary
 import com.nazuna.nightbook.ui.NightInk
 import com.nazuna.nightbook.ui.NightbookSlotImage
 import com.nazuna.nightbook.ui.NightbookTheme
 import com.nazuna.nightbook.ui.QuickBillDialog
 import com.nazuna.nightbook.ui.screens.HomeScreen
 import com.nazuna.nightbook.ui.screens.NazunaChatScreen
+import com.nazuna.nightbook.ui.screens.NotesScreen
 import com.nazuna.nightbook.ui.screens.PhasedReviewSheet
 import com.nazuna.nightbook.ui.screens.RecordsScreen
 import com.nazuna.nightbook.ui.screens.SettingsScreen
@@ -114,10 +138,12 @@ class MainActivity : ComponentActivity() {
     private var billCandidates by mutableStateOf<List<RecognizedBill>>(emptyList())
     private var billImageError by mutableStateOf<String?>(null)
     private var stageReviewRequestToken by mutableIntStateOf(0)
-    private var recordsReviewRunning by mutableStateOf(false)
+    private var manualReviewRunning by mutableStateOf(false)
     private var recognizingImage by mutableStateOf(false)
     private var imageRecognitionJob: Job? = null
-    private var aiSurface by mutableStateOf<AiSurface?>(null)
+    private var phaseReview by mutableStateOf<PhaseReviewInput?>(null)
+    private var chatAttachment by mutableStateOf<ChatAttachment?>(null)
+    private var ledgerInboxRequest by mutableIntStateOf(0)
     private var quickBillPrefill by mutableStateOf<RecognizedBill?>(null)
     private var quickBillHint by mutableStateOf("")
     private var quickBillTitle by mutableStateOf<String?>(null)
@@ -195,51 +221,13 @@ class MainActivity : ComponentActivity() {
             NightbookTheme {
                 Box(modifier = Modifier.fillMaxSize()) {
                     NightbookApp()
-                    val hidesPlusMenu = aiSurface != null || quickExpenseRequested ||
-                        billImageUri != null || recognizingImage || newTodoOpen || imageChoiceUri != null ||
-                        tableChoiceMd != null || tableParsing
-                    ExpandableActionMenu(
-                        visible = !hidesPlusMenu,
-                        onUploadImage = {
-                            imagePicker.launch(
-                                PickVisualMediaRequest(
-                                    ActivityResultContracts.PickVisualMedia.ImageOnly,
-                                ),
-                            )
-                        },
-                        onUploadTable = {
-                            tablePicker.launch(
-                                arrayOf(
-                                    "text/csv",
-                                    "text/tab-separated-values",
-                                    "text/plain",
-                                    "text/markdown",
-                                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                    "application/octet-stream",
-                                ),
-                            )
-                        },
-                        onQuickBill = { openQuickBill() },
-                        onNewTodo = { newTodoOpen = true },
-                    )
-
-                    when (val surface = aiSurface) {
-                        is AiSurface.Chat -> NazunaChatScreen(
-                            onClose = { aiSurface = null },
+                    phaseReview?.let { review ->
+                        PhasedReviewSheet(
+                            onClose = { phaseReview = null },
                             onNotify = ::showNotice,
-                            initialImageUri = surface.imageUri,
-                            initialTableMd = surface.tableMd,
-                            initialTableName = surface.tableName,
+                            initialTableMd = review.tableMd,
+                            initialTableName = review.tableName,
                         )
-
-                        is AiSurface.Phase -> PhasedReviewSheet(
-                            onClose = { aiSurface = null },
-                            onNotify = ::showNotice,
-                            initialTableMd = surface.tableMd,
-                            initialTableName = surface.tableName,
-                        )
-
-                        null -> Unit
                     }
 
                     if (quickExpenseRequested) {
@@ -289,7 +277,7 @@ class MainActivity : ComponentActivity() {
                     if (recognizingImage) {
                         AlertDialog(
                             onDismissRequest = ::cancelImageRecognition,
-                            containerColor = NightInk.card.copy(alpha = 1f),
+                            containerColor = SurfaceElevated,
                             title = {
                                 Text(
                                     text = stringResource(R.string.screenshot_analyzing_title),
@@ -322,7 +310,7 @@ class MainActivity : ComponentActivity() {
                     if (tableParsing) {
                         AlertDialog(
                             onDismissRequest = {},
-                            containerColor = NightInk.card.copy(alpha = 1f),
+                            containerColor = SurfaceElevated,
                             title = { Text(stringResource(R.string.table_parsing_title), color = NightInk.text) },
                             text = {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -345,13 +333,13 @@ class MainActivity : ComponentActivity() {
                     imageChoiceUri?.let { uri ->
                         AlertDialog(
                             onDismissRequest = { imageChoiceUri = null },
-                            containerColor = NightInk.card.copy(alpha = 1f),
+                            containerColor = SurfaceElevated,
                             title = { Text(stringResource(R.string.image_choice_title), color = NightInk.text) },
                             text = {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(
                                         onClick = {
-                                            aiSurface = AiSurface.Chat(imageUri = uri)
+                                            openChat(ChatAttachment(imageUri = uri))
                                             imageChoiceUri = null
                                         },
                                         modifier = Modifier.fillMaxWidth(),
@@ -385,7 +373,7 @@ class MainActivity : ComponentActivity() {
                                 tableChoiceMd = null
                                 tableChoiceName = null
                             },
-                            containerColor = NightInk.card.copy(alpha = 1f),
+                            containerColor = SurfaceElevated,
                             title = { Text(stringResource(R.string.table_choice_title), color = NightInk.text) },
                             text = {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -396,10 +384,7 @@ class MainActivity : ComponentActivity() {
                                     )
                                     Button(
                                         onClick = {
-                                            aiSurface = AiSurface.Chat(
-                                                tableMd = markdown,
-                                                tableName = name,
-                                            )
+                                            openChat(ChatAttachment(tableMd = markdown, tableName = name))
                                             tableChoiceMd = null
                                             tableChoiceName = null
                                         },
@@ -409,7 +394,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                     Button(
                                         onClick = {
-                                            aiSurface = AiSurface.Phase(
+                                            phaseReview = PhaseReviewInput(
                                                 tableMd = markdown,
                                                 tableName = name,
                                             )
@@ -444,7 +429,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    if (aiSurface != null) {
+                    if (phaseReview != null) {
                         TopNotice(
                             notice = neonNotice,
                             modifier = Modifier
@@ -505,23 +490,27 @@ class MainActivity : ComponentActivity() {
         val context = LocalContext.current
         val focusManager = LocalFocusManager.current
         val prefs = remember(context) { AppPrefs(context.applicationContext) }
-        var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
+        val pageStates = rememberSaveableStateHolder()
+        var selectedTabIndex by rememberSaveable { mutableIntStateOf(MainTab.HOME.ordinal) }
+        var chatVisited by rememberSaveable { mutableStateOf(false) }
         var imageRevision by rememberSaveable { mutableIntStateOf(0) }
         val tabs = MainTab.entries
-        val selectedTab = tabs[selectedTabIndex.coerceIn(tabs.indices)]
+        val selected = tabs[selectedTabIndex.coerceIn(tabs.indices)]
+        val chatVisible = selected == MainTab.CHAT
+
+        fun selectTab(tab: MainTab) {
+            if (selected != tab) focusManager.clearFocus(force = true)
+            selectedTabIndex = tab.ordinal
+            if (tab == MainTab.CHAT) chatVisited = true
+            if (tab == MainTab.HOME) refreshReviewState()
+        }
 
         LaunchedEffect(requestedTabOrdinal) {
             val target = requestedTabOrdinal ?: return@LaunchedEffect
-            focusManager.clearFocus(force = true)
-            selectedTabIndex = target.coerceIn(tabs.indices)
+            selectTab(tabs[target.coerceIn(tabs.indices)])
             requestedTabOrdinal = null
         }
-
-        BackHandler(enabled = selectedTab != MainTab.HOME) {
-            focusManager.clearFocus(force = true)
-            selectedTabIndex = MainTab.HOME.ordinal
-            refreshReviewState()
-        }
+        BackHandler(enabled = selected != MainTab.HOME) { selectTab(MainTab.HOME) }
 
         val notice = neonNotice
         LaunchedEffect(notice?.id) {
@@ -530,78 +519,120 @@ class MainActivity : ComponentActivity() {
             if (neonNotice?.id == current.id) neonNotice = null
         }
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(NightInk.midnight),
-        ) {
+        Box(Modifier.fillMaxSize().background(BgObsidian)) {
             NightbookSlotImage(
                 slot = ImageSlot.BACKGROUND,
                 prefs = prefs,
                 contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.matchParentSize().alpha(0.23f),
                 contentScale = ContentScale.Crop,
                 revision = imageRevision,
             )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to NightInk.midnight.copy(alpha = 0.44f),
-                            0.42f to NightInk.midnight.copy(alpha = 0.60f),
-                            0.78f to NightInk.midnight.copy(alpha = 0.78f),
-                            1f to NightInk.midnight.copy(alpha = 0.90f),
-                        ),
-                    ),
-            )
-
-            when (selectedTab) {
-                MainTab.HOME -> HomeScreen(
-                    reviewFailureReason = reviewFailureReason,
-                    reviewCatchUpRunning = reviewCatchUpRunning,
-                    onRetryReview = ::retryReview,
-                    onNotify = ::showNotice,
-                    onOpenChat = { aiSurface = AiSurface.Chat() },
-                )
-
-                MainTab.RECORDS -> RecordsScreen(
-                    onNotify = ::showNotice,
-                    manualReviewRunning = recordsReviewRunning,
-                    onManualReview = ::runRecordsReview,
-                    reviewTabRequestToken = stageReviewRequestToken,
-                    onReviewTabRequestHandled = { stageReviewRequestToken = 0 },
-                    onOpenPhaseReview = { aiSurface = AiSurface.Phase() },
-                    onOpenScreenshot = { uri -> prepareBillImage(uri, getString(R.string.screenshot_channel)) },
-                )
-
-                MainTab.SETTINGS -> SettingsScreen(
-                    permissionRefreshTick = permissionRefreshTick,
-                    onNotify = ::showNotice,
-                    onArtChanged = { imageRevision++ },
-                )
+            Column(Modifier.fillMaxSize()) {
+                PageTitle(selected)
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    if (chatVisited || chatVisible) {
+                        val attachment = chatAttachment
+                        // Keep an in-flight reply and its draft alive across tab changes.
+                        Box(Modifier.matchParentSize().layout { measurable, constraints ->
+                            val chat = measurable.measure(constraints)
+                            layout(chat.width, chat.height) { if (chatVisible) chat.placeRelative(0, 0) }
+                        }) {
+                            NazunaChatScreen(
+                                onNotify = ::showNotice,
+                                visible = chatVisible,
+                                initialImageUri = attachment?.imageUri,
+                                initialTableMd = attachment?.tableMd,
+                                initialTableName = attachment?.tableName,
+                                onInitialAttachmentHandled = {
+                                    if (chatAttachment === attachment) chatAttachment = null
+                                },
+                            )
+                        }
+                    }
+                    if (!chatVisible) pageStates.SaveableStateProvider(selected.name) {
+                        when (selected) {
+                            MainTab.HOME -> HomeScreen(
+                                reviewFailureReason = reviewFailureReason,
+                                reviewCatchUpRunning = reviewCatchUpRunning,
+                                onRetryReview = ::retryReview,
+                                onNotify = ::showNotice,
+                                onOpenChat = { openChat() },
+                                manualReviewRunning = manualReviewRunning,
+                                onOpenPhaseReview = { phaseReview = PhaseReviewInput() },
+                                onRunDailyReview = { runManualReview(null) },
+                                onOpenReviewHistory = ::openReviewHistory,
+                            )
+                            MainTab.BILLS -> RecordsScreen(
+                                onNotify = ::showNotice,
+                                inboxRequest = ledgerInboxRequest,
+                                onInboxRequestHandled = { ledgerInboxRequest = 0 },
+                                onOpenScreenshot = { uri -> prepareBillImage(uri, getString(R.string.screenshot_channel)) },
+                            )
+                            MainTab.NOTES -> NotesScreen(
+                                manualReviewRunning = manualReviewRunning,
+                                onManualReview = ::runManualReview,
+                                onOpenPhaseReview = { phaseReview = PhaseReviewInput() },
+                                onNotify = ::showNotice,
+                                reviewRequest = stageReviewRequestToken,
+                                onReviewRequestHandled = { stageReviewRequestToken = 0 },
+                            )
+                            MainTab.SETTINGS -> SettingsScreen(
+                                permissionRefreshTick = permissionRefreshTick,
+                                onNotify = ::showNotice,
+                                onArtChanged = { imageRevision++ },
+                                onOpenScreenshotInbox = {
+                                    ledgerInboxRequest++
+                                    selectTab(MainTab.BILLS)
+                                },
+                            )
+                            MainTab.CHAT -> Unit
+                        }
+                    }
+                }
+                BottomNav(selected = selected, onSelect = ::selectTab)
             }
-
+            val hidesPlusMenu = chatVisible || phaseReview != null || quickExpenseRequested ||
+                billImageUri != null || recognizingImage || newTodoOpen || imageChoiceUri != null ||
+                tableChoiceMd != null || tableParsing
+            ExpandableActionMenu(
+                visible = !hidesPlusMenu,
+                onUploadImage = {
+                    imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
+                onUploadTable = {
+                    tablePicker.launch(arrayOf(
+                        "text/csv", "text/tab-separated-values", "text/plain", "text/markdown",
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream",
+                    ))
+                },
+                onQuickBill = { openQuickBill() },
+                onNewTodo = { newTodoOpen = true },
+            )
             TopNotice(
                 notice = notice,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                modifier = Modifier.align(Alignment.TopCenter)
+                    .statusBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp),
             )
+        }
+    }
 
-            BottomNav(
-                selected = selectedTab,
-                onSelect = { tab ->
-                    if (selectedTab != tab) focusManager.clearFocus(force = true)
-                    selectedTabIndex = tab.ordinal
-                    if (tab == MainTab.HOME) refreshReviewState()
-                },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
+    @Composable
+    private fun PageTitle(tab: MainTab) {
+        Row(
+            Modifier.fillMaxWidth().background(BgObsidian)
+                .statusBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(tab.labelRes),
+                color = if (tab == MainTab.BILLS) BeerGold else TextPrimary,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
             )
+            if (tab == MainTab.CHAT) NightBadge("双档案已实时生效", accent = NeonRose)
         }
     }
 
@@ -621,8 +652,7 @@ class MainActivity : ComponentActivity() {
             Surface(
                 color = NightInk.card.copy(alpha = 0.97f),
                 shape = shape,
-                shadowElevation = 12.dp,
-                modifier = Modifier.border(1.dp, NightInk.rose.copy(alpha = 0.5f), shape),
+                modifier = Modifier.border(1.dp, BorderHairline, shape),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -657,59 +687,59 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun BottomNav(
-        selected: MainTab,
-        onSelect: (MainTab) -> Unit,
-        modifier: Modifier = Modifier,
-    ) {
-        val shape = RoundedCornerShape(28.dp)
-        Surface(
-            color = NightInk.card.copy(alpha = 0.96f),
-            shape = shape,
-            shadowElevation = 16.dp,
-            modifier = modifier
-                .fillMaxWidth()
-                .border(1.dp, Color.White.copy(alpha = 0.09f), shape),
-        ) {
+    private fun BottomNav(selected: MainTab, onSelect: (MainTab) -> Unit) {
+        Surface(color = SurfaceNight, border = BorderStroke(1.dp, BorderHairline)) {
             Row(
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                Modifier.fillMaxWidth().navigationBarsPadding().selectableGroup()
+                    .padding(horizontal = 6.dp, vertical = 5.dp),
             ) {
                 MainTab.entries.forEach { tab ->
-                    val isSelected = tab == selected
-                    val itemShape = RoundedCornerShape(22.dp)
+                    val active = tab == selected
+                    val accent = when (tab) {
+                        MainTab.BILLS -> BeerGold
+                        MainTab.CHAT -> NeonRose
+                        else -> NazunaViolet
+                    }
                     Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable { onSelect(tab) }
-                            .background(
-                                if (isSelected) NightInk.rose.copy(alpha = 0.14f) else Color.Transparent,
-                                itemShape,
-                            )
-                            .padding(vertical = 8.dp),
+                        modifier = Modifier.weight(1f)
+                            .selectable(selected = active, role = Role.Tab, onClick = { onSelect(tab) })
+                            .padding(vertical = 3.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Box(
-                            modifier = Modifier
-                                .size(if (isSelected) 5.dp else 3.dp)
-                                .background(
-                                    if (isSelected) NightInk.rose else NightInk.muted.copy(alpha = 0.4f),
-                                    CircleShape,
-                                ),
-                        )
-                        Spacer(Modifier.size(4.dp))
-                        Text(
-                            text = stringResource(tab.labelRes),
-                            color = if (isSelected) NightInk.rose else NightInk.muted,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
-                                letterSpacing = 0.4.sp,
+                            Modifier.width(49.dp).height(27.dp).background(
+                                if (active) accent.copy(alpha = 0.15f) else Color.Transparent,
+                                RoundedCornerShape(50),
                             ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(tab.icon, contentDescription = null, modifier = Modifier.size(19.dp),
+                                tint = if (active) accent else TextSecondary)
+                        }
+                        Text(
+                            stringResource(tab.labelRes),
+                            color = if (active) accent else TextSecondary,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
             }
         }
+    }
+
+    private fun openChat(attachment: ChatAttachment? = null) {
+        if (attachment != null) chatAttachment = attachment
+        phaseReview = null
+        requestedTabOrdinal = MainTab.CHAT.ordinal
+    }
+
+    private fun openReviewHistory() {
+        stageReviewRequestToken++
+        requestedTabOrdinal = MainTab.NOTES.ordinal
     }
 
     private fun showNotice(text: String) {
@@ -727,9 +757,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun runRecordsReview(table: TableFileParser.ParsedTable?) {
-        if (recordsReviewRunning) return
-        recordsReviewRunning = true
+    private fun runManualReview(table: TableFileParser.ParsedTable?) {
+        if (manualReviewRunning) return
+        manualReviewRunning = true
         lifecycleScope.launch {
             try {
                 val result = ReviewScheduler.runManual(applicationContext, table)
@@ -741,7 +771,7 @@ class MainActivity : ComponentActivity() {
                 showNotice(message)
                 if (table == null) refreshReviewState()
             } finally {
-                recordsReviewRunning = false
+                manualReviewRunning = false
             }
         }
     }
@@ -825,15 +855,13 @@ class MainActivity : ComponentActivity() {
         when (intent?.action) {
             ACTION_STAGE_REVIEW -> {
                 quickExpenseRequested = false
-                stageReviewRequestToken++
-                requestedTabOrdinal = MainTab.RECORDS.ordinal
-                aiSurface = AiSurface.Phase()
+                openReviewHistory()
+                phaseReview = PhaseReviewInput()
             }
 
             ACTION_CHAT -> {
                 quickExpenseRequested = false
-                requestedTabOrdinal = MainTab.HOME.ordinal
-                aiSurface = AiSurface.Chat()
+                openChat()
             }
 
             ACTION_RECOGNIZE_SCREENSHOT -> {
@@ -868,7 +896,7 @@ class MainActivity : ComponentActivity() {
         quickBillChannel = channel
         quickExpenseRequested = true
         quickBillLaunchToken++
-        aiSurface = null
+        phaseReview = null
     }
 
     private fun prepareBillImage(uri: Uri, channel: String, reset: Boolean = true) {
@@ -887,7 +915,7 @@ class MainActivity : ComponentActivity() {
         channel: String,
     ) {
         imageRecognitionJob?.cancel()
-        aiSurface = null
+        phaseReview = null
         quickExpenseRequested = false
         imageChoiceUri = null
         recognizingImage = true
@@ -982,23 +1010,20 @@ private const val TAG = "MainActivity"
 
 private data class InitialBillDraft(val seed: String)
 
-private enum class MainTab(@StringRes val labelRes: Int) {
-    HOME(R.string.tab_home),
-    RECORDS(R.string.tab_records),
-    SETTINGS(R.string.tab_settings),
+private enum class MainTab(@StringRes val labelRes: Int, val icon: ImageVector) {
+    HOME(R.string.tab_home, Icons.Outlined.SpaceDashboard),
+    BILLS(R.string.tab_bills, Icons.AutoMirrored.Outlined.ReceiptLong),
+    NOTES(R.string.tab_notes, Icons.AutoMirrored.Outlined.MenuBook),
+    CHAT(R.string.tab_chat, Icons.Outlined.Forum),
+    SETTINGS(R.string.tab_settings, Icons.Outlined.Settings),
 }
 
 private data class NeonNotice(val id: Long, val text: String)
 
-private sealed interface AiSurface {
-    data class Chat(
-        val imageUri: Uri? = null,
-        val tableMd: String? = null,
-        val tableName: String? = null,
-    ) : AiSurface
+private data class ChatAttachment(
+    val imageUri: Uri? = null,
+    val tableMd: String? = null,
+    val tableName: String? = null,
+)
 
-    data class Phase(
-        val tableMd: String? = null,
-        val tableName: String? = null,
-    ) : AiSurface
-}
+private data class PhaseReviewInput(val tableMd: String? = null, val tableName: String? = null)

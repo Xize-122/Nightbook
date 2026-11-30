@@ -54,7 +54,7 @@ import com.nazuna.nightbook.review.BreakdownResult
 import com.nazuna.nightbook.review.BreakdownStep
 import com.nazuna.nightbook.review.LlmReviewClient
 import com.nazuna.nightbook.ui.NightInk
-import com.nazuna.nightbook.ui.NightbookCard
+import com.nazuna.nightbook.ui.NightCard
 import com.nazuna.nightbook.ui.SectionKicker
 import com.nazuna.nightbook.ui.ThoughtDisclosure
 import kotlinx.coroutines.Dispatchers
@@ -258,7 +258,7 @@ internal fun TaskBreakdownDialog(
                         Spacer(Modifier.height(14.dp))
                         ThoughtDisclosure(text = current.reasoningContent)
                         Spacer(Modifier.height(6.dp))
-                        NightbookCard(
+                        NightCard(
                             color = NightInk.rose.copy(alpha = 0.09f),
                             borderColor = NightInk.rose.copy(alpha = 0.28f),
                         ) {
