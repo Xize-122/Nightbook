@@ -65,6 +65,8 @@ data class TodoEntity(
     val similarityNote: String? = null,
 )
 
+internal const val BIWEEKLY_REVIEW_SEPARATOR = "\n\n【双周复盘】\n"
+
 /** One nightly review per local day. [date] is both the key and the human-readable day. */
 @Entity(tableName = "daily_reviews")
 data class DailyReviewEntity(

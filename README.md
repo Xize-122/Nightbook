@@ -3,7 +3,7 @@
 一个个人自用的 Android 夜行手帐：通知筛选与记账、手机状态、每日/阶段复盘、七草荠主题界面。
 
 - 包名：`com.nazuna.nightbook`
-- 版本：`0.4.6`（versionCode 16），Room v8
+- 版本：`0.4.7`（versionCode 17），Room v8
 - minSdk 26 / targetSdk 34
 - Kotlin + Jetpack Compose + Room + OkHttp
 
@@ -48,9 +48,9 @@ Windows 下使用 `gradlew.bat`。首次构建需下载依赖。构建产物位�
 
 ## 版本与构建产物
 
-当前版本为 `0.4.6`。变更见 `CHANGELOG.md`，验证见 `docs/verification/v0.4.6.md`。
+当前版本为 `0.4.7`。变更见 `CHANGELOG.md`，验证见 `docs/verification/v0.4.7.md`。
 
-- [下载最新 APK](https://github.com/Xize-122/Nightbook/releases/download/v0.4.6/Nightbook-v0.4.6-debug.apk)，沿用原始签名。仓库归档位于 `artifacts/apk/Nightbook-v0.4.6-debug.apk`。
+- [下载最新 APK](https://github.com/Xize-122/Nightbook/releases/download/v0.4.7/Nightbook-v0.4.7-debug.apk)，沿用原始签名。仓库归档位于 `artifacts/apk/Nightbook-v0.4.7-debug.apk`。
 - 历史 APK：`artifacts/apk/history/`
 - APK 清单与 SHA256：`artifacts/apk/APK清单与SHA256.md`
 - 最新版指针：`artifacts/apk/LATEST.txt`

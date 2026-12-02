@@ -44,6 +44,13 @@ private val casualNoise = Regex(
     RegexOption.IGNORE_CASE,
 )
 
+private val promotion = Regex(
+    """优惠券|优惠活动|限时折扣|限时秒杀|满\s*\d+\s*(?:元)?\s*(?:减|返|送)|促销|抢购""",
+)
+private val actionableEvidence = Regex(
+    """会议|改期|截止|提交|交付|面试|预约|验证码|安全提醒|登录异常|支付成功|已付款|交易成功|扣款(?:成功|通知)|实付|退款(?:成功|到账)|已退款|订单(?:已支付|已发货)|派送|签收""",
+)
+
 private data class ReviewNotification(val row: NotifLogEntity, val dedupKey: String, val highSignal: Boolean)
 
 internal fun reviewNotifications(rows: List<NotifLogEntity>): List<NotifLogEntity> {
@@ -51,11 +58,16 @@ internal fun reviewNotifications(rows: List<NotifLogEntity>): List<NotifLogEntit
         val title = row.title.compact()
         val content = row.content.compact()
         val rawText = "$title $content".trim()
-        if (rawText.length < 3 || casualNoise.matches(content.ifBlank { title })) return@mapNotNull null
-        if (notificationNoise.containsMatchIn(rawText) &&
+        val highSignal = protection.containsMatchIn(rawText)
+        val hasActionableEvidence = actionableEvidence.containsMatchIn(rawText)
+        if (rawText.length < 3 && !highSignal) return@mapNotNull null
+        if (casualNoise.matches(content.ifBlank { title }) && !protection.containsMatchIn(title)) {
+            return@mapNotNull null
+        }
+        if (promotion.containsMatchIn(rawText) && !hasActionableEvidence) return@mapNotNull null
+        if (!hasActionableEvidence && notificationNoise.containsMatchIn(rawText) &&
             notificationNoise.replace(rawText, "").count(Char::isLetterOrDigit) < 24
         ) return@mapNotNull null
-        val highSignal = protection.containsMatchIn(rawText)
         val excerpt = if (content.length > 90 && highSignal) content.take(44) + "…" + content.takeLast(45)
             else content.take(90)
         ReviewNotification(
@@ -177,27 +189,33 @@ internal fun splitWorkbookReply(content: String): ReviewReply {
 }
 
 private val sourceMarker = Regex(
-    """[\[【(（]\s*[NT]\d+\s*[]】)）]|(?<![A-Za-z0-9])[NT]\d+(?![A-Za-z0-9])\s*[:：]?""",
+    """(?:[\[【(（]\s*[NT]\d+\s*[]】)）]|(?<![A-Za-z0-9])[NT]\d+(?![A-Za-z0-9]))(?:[ \t]*[:：])?""",
     RegexOption.IGNORE_CASE,
 )
-private val sourceListRow = Regex(
-    """^\s*(?:[-*•]\s*|\d+[.、]\s*)?[\[【(（]?[NT]\d+(?![A-Za-z0-9])(?:[]】)）:：.]|\s)""",
-    RegexOption.IGNORE_CASE,
+private val bulletPrefix = Regex("""^\s*(?:[-*+•]\s+|\d+[.、)]\s*)""")
+private val sourceListHeading = Regex(
+    """^(?:(?:以下是|以下为|已(?:用到|使用)的|本次(?:使用|参考|用到)的|有效|原始|提取的|窗口内的?)\s*)?""" +
+        """(?:通知|账单|交易)(?:(?:与|和|及|、|/)(?:通知|账单|交易))*\s*(?:清单|列表|明细|逐条记录)?$""",
 )
-private val sourceListHeading = Regex("""^[#\s【\[*]*(?:(?:有效|原始|提取的)?通知|账单|交易)(?:清单|列表|明细|逐条记录)[\s】\]*:：]*$""")
-private val bulletRow = Regex("""^\s*(?:[-*•]|\d+[.、])\s*\S""")
 
 internal fun cleanReviewBody(body: String): String {
     var inSourceList = false
     return body.lineSequence().mapNotNull { line ->
-        if (sourceListHeading.matches(line)) {
-            inSourceList = true
-            null
-        } else if (sourceListRow.containsMatchIn(line) || inSourceList && bulletRow.containsMatchIn(line)) {
-            null
-        } else {
-            if (line.isNotBlank()) inSourceList = false
-            sourceMarker.replace(line, "").trimEnd()
+        val heading = line.trim { it.isWhitespace() || it in "#*【】[]:：。" }
+        val bullet = bulletPrefix.find(line)
+        val marker = sourceMarker.find(line)
+        val sourceBullet = bullet != null && marker?.range?.first == bullet.range.last + 1
+        when {
+            sourceListHeading.matches(heading) -> {
+                inSourceList = true
+                null
+            }
+            sourceBullet || inSourceList && (bullet != null || line.trimStart().startsWith('|')) -> null
+            else -> {
+                if (line.isNotBlank()) inSourceList = false
+                val cleaned = sourceMarker.replace(line, "").trimEnd()
+                if (marker?.range?.first == line.indexOfFirst { !it.isWhitespace() }) cleaned.trimStart() else cleaned
+            }
         }
     }.joinToString("\n").trim()
 }

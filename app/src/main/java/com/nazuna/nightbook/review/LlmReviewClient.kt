@@ -3,6 +3,7 @@ package com.nazuna.nightbook.review
 import android.content.Context
 import android.util.Log
 import com.nazuna.nightbook.data.AppPrefs
+import com.nazuna.nightbook.data.BIWEEKLY_REVIEW_SEPARATOR
 import com.nazuna.nightbook.data.BiweeklyManager
 import com.nazuna.nightbook.data.DailyReviewEntity
 import com.nazuna.nightbook.data.MonthlyStatsEntity
@@ -19,10 +20,8 @@ import com.nazuna.nightbook.data.displayTitle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -127,7 +126,6 @@ object LlmReviewClient {
     private const val MAX_PROMPT_TEXT = 4_000
     private const val MAX_REASONING_CHARS = 20_000
 
-    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val client = OkHttpClient.Builder()
         .followRedirects(false)
         .followSslRedirects(false)
@@ -504,7 +502,7 @@ object LlmReviewClient {
                 cleanReviewBody(parsed.payload.optString("comparison_review")).take(2_000)
             val profile = parsed.payload.optString("impression_profile").trim()
             val settled = comparison.isNotBlank() && profile.isNotBlank()
-            val summary = if (settled) parsed.summary + "\n\n【双周复盘】\n" + comparison else parsed.summary
+            val summary = if (settled) parsed.summary + BIWEEKLY_REVIEW_SEPARATOR + comparison else parsed.summary
             val newTodos = buildList {
                 addAll(parseTodoDrafts(parsed.payload.optJSONArray("work_todos")).map { it.toEntity("WORK", notifications, zone) })
                 addAll(parseTodoDrafts(parsed.payload.optJSONArray("life_todos")).map { it.toEntity("LIFE", notifications, zone) })
@@ -748,7 +746,7 @@ object LlmReviewClient {
         }
         val request = try {
             modelRequest(baseUrl, apiKey, "chat/completions")
-                .post(payload.toString().toRequestBody(jsonMediaType))
+                .post(modelCompletionBody(payload.toString()))
                 .build()
         } catch (_: IllegalArgumentException) {
             throw AiException("API 地址格式不正确，请检查大模型配置。")

@@ -348,7 +348,21 @@ abstract class NightbookDao {
     @Transaction
     open suspend fun saveNightlyReview(review: DailyReviewEntity, newTodos: List<TodoEntity>) {
         val current = dailyReview(review.date)
-        if ((current?.coverageEnd ?: 0) <= (review.coverageEnd ?: review.createdAt)) upsertDailyReview(review)
+        if (current == null) {
+            upsertDailyReview(review)
+        } else {
+            val useIncoming = (current.coverageEnd ?: current.createdAt) <= (review.coverageEnd ?: review.createdAt)
+            val latest = if (useIncoming) review else current
+            val other = if (useIncoming) current else review
+            val merged = if (latest.reviewType != "BIWEEKLY" && other.reviewType == "BIWEEKLY") {
+                val comparison = other.summary.substringAfter(BIWEEKLY_REVIEW_SEPARATOR, other.summary)
+                latest.copy(
+                    summary = latest.summary.trimEnd() + BIWEEKLY_REVIEW_SEPARATOR + comparison,
+                    reviewType = "BIWEEKLY",
+                )
+            } else latest
+            if (merged != current) upsertDailyReview(merged)
+        }
         saveReviewTodos(newTodos)
     }
 

@@ -7,6 +7,9 @@ import androidx.room.testing.MigrationTestHelper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.nazuna.nightbook.data.AppPrefs
+import com.nazuna.nightbook.data.BIWEEKLY_REVIEW_SEPARATOR
+import com.nazuna.nightbook.data.DailyReviewEntity
+import com.nazuna.nightbook.data.SummaryWindowEntity
 import com.nazuna.nightbook.data.NightbookDatabase
 import com.nazuna.nightbook.data.NotifLogEntity
 import com.nazuna.nightbook.data.TransactionEntity
@@ -102,19 +105,22 @@ class Storage046Test {
         val end = ZonedDateTime.now(zone).minusMinutes(2).truncatedTo(ChronoUnit.MINUTES)
         val start = end.minusMinutes(1)
         val plan = SummaryPlan(daily = false, days = setOf(start.dayOfWeek),
-            from = start.toLocalTime(), until = end.toLocalTime(), fixed = setOf(start.toLocalTime()))
+            from = start.toLocalTime(), until = end.toLocalTime(), fixed = setOf(start.toLocalTime()), intervalHours = 1)
         val window = plan.windows(start.toLocalDate(), start.toLocalDate(), zone).single()
+        val legacyId = window.id.replaceFirst("FIXED/", "INTERVAL/")
         val timestamp = window.start.toEpochMilli() + 1000
         fun attempts() = tracker.today()[ApiUsageSource.AUTO_REVIEW]?.calls ?: 0
         val sqlite = db.openHelper.writableDatabase
         try {
-            sqlite.execSQL("DELETE FROM summary_windows WHERE id = ?", arrayOf(window.id))
+            sqlite.execSQL("DELETE FROM summary_windows WHERE id IN (?, ?)", arrayOf(window.id, legacyId))
             prefs.summaryPlan = plan
             prefs.summaryCursor = window.start.toEpochMilli()
             prefs.saveModelConnection("https://127.0.0.1:1/v1", "synthetic-local-only")
             val before = attempts()
             val noise = dao.insertNotifLog(NotifLogEntity(packageName = "fixture.046", appName = "测试",
                 content = "充电中", timestamp = timestamp))
+            dao.insertNotifLog(NotifLogEntity(packageName = "fixture.046", appName = "测试",
+                title = "周末促销", content = "满200减50，立即领取优惠券", timestamp = timestamp))
             SummaryScheduler.runDue(context)
             assertEquals("EMPTY", dao.summaryWindow(window.id)?.state)
             assertNull(dao.summaryWindow(window.id)?.reviewId)
@@ -124,7 +130,7 @@ class Storage046Test {
             sqlite.execSQL("DELETE FROM summary_windows WHERE id = ?", arrayOf(window.id))
             prefs.summaryCursor = window.start.toEpochMilli()
             dao.insertNotifLog(NotifLogEntity(packageName = "fixture.046", appName = "测试",
-                content = "请明天提交项目合同", timestamp = timestamp))
+                title = "项目会议改期", content = "收到", timestamp = timestamp))
             SummaryScheduler.runDue(context)
             assertEquals("RETRY", dao.summaryWindow(window.id)?.state)
             assertEquals(1, dao.summaryWindow(window.id)?.retryCount)
@@ -139,8 +145,20 @@ class Storage046Test {
             assertEquals(before + 2, attempts())
             SummaryScheduler.runDue(context)
             assertEquals(before + 2, attempts())
-        } finally {
+
+            // A legacy 0.4.6 interval checkpoint with the same coverage already succeeded.
             sqlite.execSQL("DELETE FROM summary_windows WHERE id = ?", arrayOf(window.id))
+            dao.saveSummaryWindow(SummaryWindowEntity(
+                legacyId, window.reportDate.toString(), "INTERVAL",
+                window.start.toEpochMilli(), window.end.toEpochMilli(), "SAVED",
+            ))
+            prefs.summaryCursor = window.start.toEpochMilli()
+            SummaryScheduler.runDue(context)
+            assertEquals(before + 2, attempts())
+            assertNull(dao.summaryWindow(window.id))
+            assertEquals("SAVED", dao.summaryWindow(legacyId)?.state)
+        } finally {
+            sqlite.execSQL("DELETE FROM summary_windows WHERE id IN (?, ?)", arrayOf(window.id, legacyId))
             sqlite.execSQL("DELETE FROM notif_logs WHERE packageName = ?", arrayOf("fixture.046"))
             prefs.setSummaryWindowRetryAt(window.id, 0)
             prefs.saveModelConnection(previousConnection.baseUrl, previousConnection.key)
@@ -186,6 +204,30 @@ class Storage046Test {
             prefs.summaryCursor = beforeCursor
             prefs.lastAutoSummaryMillis = beforeLast
             SummaryScheduler.scheduleNext(context).join()
+        }
+    }
+
+    @Test fun widerDailyReviewPreservesBiweeklySectionInBothWriteOrders() = runBlocking {
+        Room.inMemoryDatabaseBuilder(context, NightbookDatabase::class.java).build().useDatabase { db ->
+            val dao = db.dao()
+            fun review(date: String, end: Long, body: String, type: String) = DailyReviewEntity(
+                date = date, screenMinutes = end.toInt(), unlockCount = 0, firstWakeTime = "",
+                lateNightMinutes = 0, totalExpense = 0.0, summary = body, createdAt = end,
+                reviewType = type, coverageStart = 0, coverageEnd = end,
+            )
+            for ((index, dailyFirst) in listOf(false, true).withIndex()) {
+                val date = "2026-12-0" + (index + 1)
+                val daily = review(date, 200, "全天新正文", "DAILY")
+                val biweekly = review(date, 100, "旧正文" + BIWEEKLY_REVIEW_SEPARATOR + "双周趋势", "BIWEEKLY")
+                val (first, second) = if (dailyFirst) daily to biweekly else biweekly to daily
+                dao.saveNightlyReview(first, emptyList())
+                dao.saveNightlyReview(second, emptyList())
+                val stored = requireNotNull(dao.dailyReview(date))
+                assertEquals("BIWEEKLY", stored.reviewType)
+                assertEquals("全天新正文" + BIWEEKLY_REVIEW_SEPARATOR + "双周趋势", stored.summary)
+                assertEquals(200L, stored.coverageEnd)
+                assertEquals(200, stored.screenMinutes)
+            }
         }
     }
 

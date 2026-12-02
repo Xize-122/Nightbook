@@ -59,24 +59,39 @@ object SummaryScheduler {
         return plan.windows(start, end, zone).filter { it.end.toEpochMilli() in (cursor + 1)..effectiveNow }
     }
 
+    private val SummaryWindowEntity.coverage: SummaryCoverage
+        get() = SummaryCoverage(reportDate, kind == "DAILY", startMillis, endMillis)
+
     private data class DueWindow(val window: SummaryWindow, val savedRow: SummaryWindowEntity?)
 
     private suspend fun dueWindows(
         dao: NightbookDao, plan: SummaryPlan, cursor: Long, now: Long, zone: ZoneId,
     ): List<DueWindow> {
         val effectiveNow = now + EARLY_TRIGGER_TOLERANCE_MS
-        val rows = dao.summaryWindowsForScheduling(cursor, effectiveNow).associateBy { it.id }
-        val unfinished = rows.values
+        val cutoff = now - 7 * 86_400_000L
+        val rows = dao.summaryWindowsForScheduling(cutoff, effectiveNow)
+        val byId = rows.associateBy { it.id }
+        val byCoverage = rows.groupBy { it.coverage }
+        val unfinished = rows
             .filter { it.state in setOf("PENDING", "RETRY", "RUNNING") }
             .groupBy { LocalDate.parse(it.reportDate) }
             .flatMap { (date, pending) ->
                 val ids = pending.mapTo(hashSetOf()) { it.id }
-                plan.windows(date, date, zone).filter { it.id in ids && it.end.toEpochMilli() <= effectiveNow }
+                val coverages = pending.mapTo(hashSetOf()) { it.coverage }
+                plan.windows(date, date, zone).filter {
+                    it.end.toEpochMilli() <= effectiveNow && (it.id in ids || it.coverage in coverages)
+                }
             }
-        val recentCursor = maxOf(cursor, now - 7 * 86_400_000L)
-        return (unfinished + due(plan, recentCursor, now, zone)).distinctBy { it.id }
+        return (unfinished + due(plan, maxOf(cursor, cutoff), now, zone)).distinctBy { it.coverage }
             .sortedWith(compareBy({ it.end }, { it.kind == "DAILY" }, { it.start }))
-            .map { DueWindow(it, rows[it.id]) }
+            .map { window ->
+                val candidates = byCoverage[window.coverage].orEmpty() + listOfNotNull(byId[window.id])
+                val saved = candidates.maxWithOrNull(compareBy<SummaryWindowEntity>(
+                    { it.state == "SAVED" }, { it.state in terminalStates }, { it.retryCount }, { it.id == window.id },
+                ))
+                // Reuse the persisted checkpoint and retry timer if an equivalent older slot exists.
+                DueWindow(if (saved == null) window else window.copy(id = saved.id), saved)
+            }
     }
 
     fun diagnoseScheduleHealth(context: Context): SummaryScheduleHealth {

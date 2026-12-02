@@ -784,12 +784,18 @@ internal fun TransactionEditorDialog(
     var smartText by rememberSaveable(existing?.id) {
         mutableStateOf(initialSmartText.take(1_200))
     }
-    var appliedSmartText by rememberSaveable(existing?.id) { mutableStateOf("") }
-    var amountText by rememberSaveable(existing?.id) {
-        mutableStateOf(existing?.amount?.let(::editableAmount) ?: initialAmountText)
+    val parsedSmartBill = remember(smartText, existing?.id, showSmartAssist) {
+        if (existing == null && showSmartAssist) SmartBillParser.parse(smartText).takeIf { it.amount != null }
+        else null
     }
-    var itemTitle by rememberSaveable(existing?.id) { mutableStateOf(existing?.itemTitle.orEmpty()) }
-    var itemTitleEdited by rememberSaveable(existing?.id) { mutableStateOf(false) }
+    var enteredAmount by rememberSaveable(existing?.id) { mutableStateOf<String?>(null) }
+    var enteredTitle by rememberSaveable(existing?.id) { mutableStateOf<String?>(null) }
+    var enteredMerchant by rememberSaveable(existing?.id) { mutableStateOf<String?>(null) }
+    var selectedType by rememberSaveable(existing?.id) { mutableStateOf<String?>(null) }
+    var selectedCategory by rememberSaveable(existing?.id) { mutableStateOf<String?>(null) }
+    val amountText = enteredAmount ?: (existing?.amount ?: parsedSmartBill?.amount)?.let(::editableAmount)
+        ?: initialAmountText
+    val itemTitle = enteredTitle ?: existing?.itemTitle ?: parsedSmartBill?.itemTitle.orEmpty()
     var billNote by rememberSaveable(existing?.id) { mutableStateOf(existing?.note.orEmpty()) }
     val formatter = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm")
         .withResolverStyle(java.time.format.ResolverStyle.STRICT)
@@ -804,36 +810,20 @@ internal fun TransactionEditorDialog(
         Ledger.yuan(it).toString()
     }.orEmpty()) }
     var linkedTodo by remember { mutableStateOf<TodoEntity?>(null) }
-    var merchant by rememberSaveable(existing?.id) {
-        mutableStateOf(existing?.merchant ?: initialMerchant)
-    }
-    val merchantSuggestion = merchantItemTitleSuggestion(dao, merchant, !itemTitleEdited && itemTitle.isBlank())
+    val merchant = enteredMerchant ?: existing?.merchant ?: parsedSmartBill?.merchant ?: initialMerchant
+    val merchantSuggestion = merchantItemTitleSuggestion(dao, merchant, enteredTitle == null && itemTitle.isBlank())
     val effectiveItemTitle = itemTitle.ifBlank { merchantSuggestion }
-    var type by rememberSaveable(existing?.id) {
-        mutableStateOf(existing?.type ?: initialType.takeIf {
-            it == NotificationParser.TYPE_EXPENSE || it == NotificationParser.TYPE_INCOME
-        } ?: NotificationParser.TYPE_EXPENSE)
-    }
-    var category by rememberSaveable(existing?.id) {
-        mutableStateOf(
-            existing?.category?.takeIf { it in SmartBillParser.CATEGORIES }
-                ?: initialCategory.takeIf { it in SmartBillParser.CATEGORIES }
-                ?: "其他",
-        )
-    }
+    val type = selectedType ?: existing?.type ?: parsedSmartBill?.type ?: initialType.takeIf {
+        it == NotificationParser.TYPE_EXPENSE || it == NotificationParser.TYPE_INCOME
+    } ?: NotificationParser.TYPE_EXPENSE
+    val category = selectedCategory ?: existing?.category?.takeIf { it in SmartBillParser.CATEGORIES }
+        ?: parsedSmartBill?.category ?: initialCategory.takeIf { it in SmartBillParser.CATEGORIES } ?: "其他"
     var saving by remember { mutableStateOf(false) }
     var saveFailed by remember { mutableStateOf(false) }
 
     val amount = amountText.toDoubleOrNull()
     val canSave = amount != null && amount.isFinite() && amount > 0.0 && !saving
     val categories = SmartBillParser.CATEGORIES
-    val parsedSmartBill = remember(smartText, existing) {
-        if (existing == null && smartText.isNotBlank()) {
-            SmartBillParser.parse(smartText)
-        } else {
-            null
-        }
-    }
     val savedMessage = stringResource(if (existing == null) R.string.tx_saved else R.string.tx_updated)
     val saveFailedMessage = stringResource(R.string.tx_save_failed)
     val deletedMessage = stringResource(R.string.tx_deleted)
@@ -841,23 +831,6 @@ internal fun TransactionEditorDialog(
 
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()
-    }
-
-    LaunchedEffect(smartText) {
-        if (existing != null) return@LaunchedEffect
-        if (smartText.isBlank()) {
-            appliedSmartText = ""
-            return@LaunchedEffect
-        }
-        if (smartText == appliedSmartText) return@LaunchedEffect
-        val parsed = SmartBillParser.parse(smartText)
-        parsed.amount?.let { amountText = editableAmount(it) }
-        type = parsed.type
-        if (parsed.itemTitle.isNotBlank() && !itemTitleEdited) itemTitle = parsed.itemTitle
-        if (parsed.merchant.isNotBlank()) merchant = parsed.merchant.take(60)
-        if (parsed.category in SmartBillParser.CATEGORIES) category = parsed.category
-        appliedSmartText = smartText
-        saveFailed = false
     }
 
     AlertDialog(
@@ -881,8 +854,7 @@ internal fun TransactionEditorDialog(
                     Spacer(Modifier.height(12.dp))
                 }
                 BillItemTitleField(effectiveItemTitle, {
-                    itemTitle = it
-                    itemTitleEdited = true
+                    enteredTitle = it
                 }, dao, Modifier.focusRequester(focusRequester))
                 if (showSmartAssist && existing == null) {
                     OutlinedTextField(
@@ -938,12 +910,12 @@ internal fun TransactionEditorDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = type == NotificationParser.TYPE_EXPENSE,
-                        onClick = { type = NotificationParser.TYPE_EXPENSE },
+                        onClick = { selectedType = NotificationParser.TYPE_EXPENSE },
                         label = { Text(stringResource(R.string.quick_expense)) },
                     )
                     FilterChip(
                         selected = type == NotificationParser.TYPE_INCOME,
-                        onClick = { type = NotificationParser.TYPE_INCOME },
+                        onClick = { selectedType = NotificationParser.TYPE_INCOME },
                         label = { Text(stringResource(R.string.quick_income)) },
                     )
                 }
@@ -952,7 +924,7 @@ internal fun TransactionEditorDialog(
                     value = amountText,
                     onValueChange = { candidate ->
                         if (candidate.length <= 12 && AMOUNT_INPUT.matches(candidate)) {
-                            amountText = candidate
+                            enteredAmount = candidate
                             saveFailed = false
                         }
                     },
@@ -964,7 +936,7 @@ internal fun TransactionEditorDialog(
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = merchant,
-                    onValueChange = { merchant = it.take(60) },
+                    onValueChange = { enteredMerchant = it.take(60) },
                     label = { Text(stringResource(R.string.bill_optional_merchant)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -1003,7 +975,7 @@ internal fun TransactionEditorDialog(
                     categories.forEach { option ->
                         FilterChip(
                             selected = category == option,
-                            onClick = { category = option },
+                            onClick = { selectedCategory = option },
                             label = { Text(option) },
                         )
                     }
