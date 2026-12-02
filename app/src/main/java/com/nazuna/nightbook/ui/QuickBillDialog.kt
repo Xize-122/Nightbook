@@ -34,7 +34,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,7 +62,6 @@ import com.nazuna.nightbook.data.TransactionEntity
 import com.nazuna.nightbook.review.LlmReviewClient
 import com.nazuna.nightbook.review.RecognizedBill
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -95,14 +93,27 @@ internal fun QuickBillDialog(
     val scope = rememberCoroutineScope()
 
     var smartText by rememberSaveable { mutableStateOf(initialSeed) }
-    var amountText by rememberSaveable {
-        mutableStateOf(initialBill?.amount?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.2f", it) } ?: "")
+    val parsed = remember(smartText, initialBill) {
+        if (initialBill == null && smartText.isNotBlank()) {
+            SmartBillParser.parse(smartText).takeIf { it.amount != null }
+        } else null
     }
-    var merchant by rememberSaveable { mutableStateOf(initialBill?.merchant.orEmpty()) }
-    var type by rememberSaveable { mutableStateOf(initialBill?.type ?: "EXPENSE") }
-    var category by rememberSaveable {
-        mutableStateOf(initialBill?.category?.takeIf { it in SmartBillParser.CATEGORIES } ?: "其他")
-    }
+    var enteredAmount by rememberSaveable { mutableStateOf<String?>(null) }
+    var enteredItemTitle by rememberSaveable { mutableStateOf<String?>(null) }
+    var enteredMerchant by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedType by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedCategory by rememberSaveable { mutableStateOf<String?>(null) }
+    val amountText = enteredAmount
+        ?: (initialBill?.amount?.takeIf { it > 0.0 } ?: parsed?.amount)?.let { String.format(Locale.US, "%.2f", it) }
+        ?: ""
+    val merchant = enteredMerchant ?: initialBill?.merchant ?: parsed?.merchant.orEmpty()
+    val suggestedTitle = merchantItemTitleSuggestion(dao, merchant, enabled = enteredItemTitle == null)
+    val itemTitle = enteredItemTitle ?: suggestedTitle
+    val type = selectedType ?: initialBill?.type ?: parsed?.type ?: "EXPENSE"
+    val category = selectedCategory
+        ?: initialBill?.category?.takeIf { it in SmartBillParser.CATEGORIES }
+        ?: parsed?.category
+        ?: "其他"
     var note by rememberSaveable { mutableStateOf(initialBill?.note.orEmpty()) }
     var aiTip by rememberSaveable { mutableStateOf(initialBill?.nazunaTip.orEmpty()) }
     var suggestedTodo by rememberSaveable { mutableStateOf(initialBill?.suggestedAction) }
@@ -161,18 +172,6 @@ internal fun QuickBillDialog(
     val aiFailed = stringResource(R.string.quick_ai_failed)
     val aiBusyText = stringResource(R.string.quick_ai_busy)
 
-    LaunchedEffect(smartText) {
-        if (smartText.isBlank() || initialBill != null) return@LaunchedEffect
-        delay(220L)
-        val parsed = SmartBillParser.parse(smartText)
-        if (parsed.amount != null) {
-            amountText = String.format(Locale.US, "%.2f", parsed.amount)
-            if (parsed.merchant.isNotBlank()) merchant = parsed.merchant
-            type = parsed.type
-            category = parsed.category
-        }
-    }
-
     val runAiCalculation: () -> Unit = {
         if (smartText.isBlank()) {
             onNotify(context.getString(R.string.quick_ai_need_text))
@@ -186,10 +185,10 @@ internal fun QuickBillDialog(
                 }
                 aiBusy = false
                 result.onSuccess { bill ->
-                    amountText = String.format(Locale.US, "%.2f", bill.amount)
-                    merchant = bill.merchant
-                    type = bill.type
-                    category = bill.category
+                    enteredAmount = String.format(Locale.US, "%.2f", bill.amount)
+                    enteredMerchant = bill.merchant
+                    selectedType = bill.type
+                    selectedCategory = bill.category
                     note = bill.note
                     aiTip = bill.nazunaTip
                     purpose = if (bill.type == "EXPENSE") bill.purpose else "PERSONAL"
@@ -318,16 +317,22 @@ internal fun QuickBillDialog(
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = amountText,
-                        onValueChange = { amountText = it.take(20) },
+                        onValueChange = { enteredAmount = it.take(20) },
                         label = { Text(stringResource(R.string.quick_amount)) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(Modifier.height(8.dp))
+                    BillItemTitleField(
+                        title = itemTitle,
+                        onChange = { enteredItemTitle = it },
+                        dao = dao,
+                    )
+                    Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = merchant,
-                        onValueChange = { merchant = it.take(60) },
+                        onValueChange = { enteredMerchant = it.take(60) },
                         label = { Text(stringResource(R.string.quick_merchant)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
@@ -336,12 +341,12 @@ internal fun QuickBillDialog(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
                             selected = type == "EXPENSE",
-                            onClick = { type = "EXPENSE" },
+                            onClick = { selectedType = "EXPENSE" },
                             label = { Text(stringResource(R.string.quick_expense)) },
                         )
                         FilterChip(
                             selected = type == "INCOME",
-                            onClick = { type = "INCOME" },
+                            onClick = { selectedType = "INCOME" },
                             label = { Text(stringResource(R.string.quick_income)) },
                         )
                     }
@@ -360,7 +365,7 @@ internal fun QuickBillDialog(
                         SmartBillParser.CATEGORIES.forEach { candidate ->
                             FilterChip(
                                 selected = category == candidate,
-                                onClick = { category = candidate },
+                                onClick = { selectedCategory = candidate },
                                 label = { Text(candidate) },
                             )
                         }
@@ -503,6 +508,7 @@ internal fun QuickBillDialog(
                                             note = note.trim(), purpose = if (type == "EXPENSE") purpose else "PERSONAL",
                                             personalCents = personal, settlesId = settlesId.takeIf { type == "INCOME" },
                                             sourceKey = paymentKey ?: screenshotUri?.let { "screenshot:$it" } ?: draftKey,
+                                            itemTitle = itemTitle.trim(),
                                         ),
                                         todo = suggestedTodo?.takeIf { makeTodo && it.isNotBlank() }?.let {
                                             TodoEntity(title = it.take(120), domain = "LIFE", status = "ACTIVE",

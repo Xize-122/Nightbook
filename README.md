@@ -3,7 +3,7 @@
 一个个人自用的 Android 夜行手帐：通知筛选与记账、手机状态、每日/阶段复盘、七草荠主题界面。
 
 - 包名：`com.nazuna.nightbook`
-- 版本：`0.5.0`（versionCode 20），Room v7
+- 版本：`0.5.1`（versionCode 21），Room v8
 - minSdk 26 / targetSdk 34
 - Kotlin + Jetpack Compose + Room + OkHttp
 
@@ -42,15 +42,15 @@ Windows 下使用 `gradlew.bat`。首次构建需下载依赖。构建产物位�
 - 白名单通知在本机脱敏。启用筛选时，监听批次和时段复盘可将脱敏标题及正文发给配置的模型。阶段和全天复盘使用所选窗口内的记录，工作表复盘只使用用户选择的文件作为复盘数据。
 - 高置信度的无关通知从总结中排除，可在设置的「最近排除」中恢复，48 小时后清理。普通通知通常保留七天，历史复盘仍可看到已清理的来源标记。
 - 截图可选择「每次提示」「静默收集」或「关闭」。应用先在设备上预览图片，只有点击「识图」才发送所选区域。聊天图片也在发送时提交。
-- 凭证保存在设备上，并与配置的服务地址绑定。DeepSeek 余额只使用配置给官方接口的凭证。
-- JSON v2 备份包含业务记录、总结计划与进度和双档案条目。图片、截图队列、设备权限、凭证与缓存留在本机。旧版备份缺少新字段时使用默认值，缺少双档案表时保留本机条目。
+- 凭证使用 Android Keystore AES-256-GCM 加密保存在设备上，并与配置的服务地址绑定。DeepSeek 余额只使用配置给官方接口的凭证。
+- JSON v2 备份包含业务记录、总结计划与进度、双档案条目以及人设与可移植偏好配置（不包含 API Key）。图片、截图队列、设备权限、凭证与缓存留在本机。旧版备份缺少新字段时使用默认值，缺少双档案表时保留本机条目。
 - 本项目仅供个人学习与自用，角色素材的使用范围见 NOTICE。
 
 ## 版本与构建产物
 
-当前版本为 `0.5.0`。变更见 `CHANGELOG.md`，验证见 `docs/verification/v0.5.0.md`。
+当前版本为 `0.5.1`。变更见 `CHANGELOG.md`，验证见 `docs/verification/v0.5.1.md`。
 
-- [下载最新 APK](https://github.com/Xize-122/Nightbook/releases/download/v0.5.0/Nightbook-v0.5.0-debug.apk)。仓库归档位于 `artifacts/apk/Nightbook-v0.5.0-debug.apk`。
+- [下载最新 APK](https://github.com/Xize-122/Nightbook/releases/download/v0.5.1/Nightbook-v0.5.1-debug.apk)。仓库归档位于 `artifacts/apk/Nightbook-v0.5.1-debug.apk`。
 - 历史 APK：`artifacts/apk/history/`
 - APK 清单与 SHA256：`artifacts/apk/APK清单与SHA256.md`
 - 最新版指针：`artifacts/apk/LATEST.txt`

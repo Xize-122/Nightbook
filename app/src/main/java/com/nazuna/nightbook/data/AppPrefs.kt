@@ -77,7 +77,14 @@ class AppPrefs(context: Context) {
         val values = store.all
         val baseUrl = (values[KEY_API_BASE_URL] as? String).orEmpty().ifBlank { DEFAULT_API_BASE_URL }
         val bound = values["apiKeyEndpoint"] as? String
-        val key = if (bound == null || bound == baseUrl) (values[KEY_API_KEY] as? String).orEmpty() else ""
+        val rawKey = if (bound == null || bound == baseUrl) (values[KEY_API_KEY] as? String).orEmpty() else ""
+        val key = SecretCipher.decrypt(rawKey)
+        if (rawKey.isNotBlank() && !SecretCipher.isEncrypted(rawKey) && key.isNotBlank()) {
+            val encrypted = SecretCipher.encrypt(key)
+            if (SecretCipher.isEncrypted(encrypted)) {
+                store.edit().putString(KEY_API_KEY, encrypted).putString("apiKeyEndpoint", baseUrl).apply()
+            }
+        }
         return ModelConnection(baseUrl, key)
     }
 
@@ -86,7 +93,8 @@ class AppPrefs(context: Context) {
 
     fun saveModelConnection(baseUrl: String, key: String) {
         val normalized = baseUrl.trim().trimEnd('/').ifBlank { DEFAULT_API_BASE_URL }
-        store.edit().putString(KEY_API_BASE_URL, normalized).putString(KEY_API_KEY, key.trim())
+        val encrypted = SecretCipher.encrypt(key.trim())
+        store.edit().putString(KEY_API_BASE_URL, normalized).putString(KEY_API_KEY, encrypted)
             .putString("apiKeyEndpoint", normalized).apply()
     }
 
@@ -241,6 +249,71 @@ class AppPrefs(context: Context) {
         set(value) = store.edit().putString("screenshotMode", value).apply()
 
     fun exportSummaryPlan(): String = encodeSummaryPlan(summaryPlan)
+
+    /** Exports non-secret portable preferences (persona, quotes, impression, model pool, whitelist). */
+    fun exportPortableSettings(): JSONObject {
+        val persona = characterPersona
+        return JSONObject()
+            .put("characterName", persona.name)
+            .put("characterUserAddress", persona.userAddress)
+            .put("characterStyle", persona.style)
+            .put("characterConstraints", persona.constraints)
+            .put("userCustomQuotes", userCustomQuotes)
+            .put("userImpressionProfile", userImpressionProfile)
+            .put("apiBaseUrl", apiBaseUrl)
+            .put("activeModelId", activeModelId)
+            .put("modelPool", JSONArray(exportModelPoolJson()))
+            .put("notificationWhitelist", JSONArray(notificationWhitelist.sorted()))
+            .put("screenshotMode", screenshotMode)
+            .put("aiMessageFilterEnabled", aiMessageFilterEnabled)
+            .put("monthlyBudgetYuan", monthlyBudgetYuan)
+            .put("tomorrowOverride", tomorrowOverride.name)
+    }
+
+    /** Restores portable preferences without ever overwriting or importing secret API keys. */
+    fun importPortableSettings(json: JSONObject) {
+        if (json.has("characterName") || json.has("characterUserAddress") ||
+            json.has("characterStyle") || json.has("characterConstraints")
+        ) {
+            val current = characterPersona
+            characterPersona = CharacterPersona(
+                name = json.optString("characterName", current.name).ifBlank { current.name },
+                userAddress = json.optString("characterUserAddress", current.userAddress).ifBlank { current.userAddress },
+                style = if (json.has("characterStyle")) json.optString("characterStyle", "") else current.style,
+                constraints = if (json.has("characterConstraints")) json.optString("characterConstraints", "") else current.constraints,
+            )
+        }
+        if (json.has("userCustomQuotes")) userCustomQuotes = json.optString("userCustomQuotes", "")
+        if (json.has("userImpressionProfile")) userImpressionProfile = json.optString("userImpressionProfile", "")
+        json.optJSONArray("modelPool")?.let { array ->
+            val selected = json.optString("activeModelId", "").ifBlank { null }
+            importModelPoolJson(array.toString(), selected)
+        } ?: run {
+            val active = json.optString("activeModelId", "").trim()
+            if (active.isNotBlank()) activeModelId = active
+        }
+        val restoredBase = json.optString("apiBaseUrl", "").trim().trimEnd('/')
+        if (restoredBase.isNotBlank() && restoredBase != apiBaseUrl) {
+            // Preserve local key binding safety: updating baseUrl without key leaves credentials unbound.
+            store.edit().putString(KEY_API_BASE_URL, restoredBase).apply()
+        }
+        json.optJSONArray("notificationWhitelist")?.let { arr ->
+            val pkgs = buildSet {
+                for (i in 0 until arr.length()) {
+                    val pkg = arr.optString(i, "").trim()
+                    if (pkg.isNotBlank()) add(pkg)
+                }
+            }
+            if (pkgs.isNotEmpty()) notificationWhitelist = pkgs
+        }
+        val mode = json.optString("screenshotMode", "")
+        if (mode in setOf("PROMPT", "SILENT", "OFF")) screenshotMode = mode
+        if (json.has("aiMessageFilterEnabled")) aiMessageFilterEnabled = json.optBoolean("aiMessageFilterEnabled", true)
+        val budget = json.optDouble("monthlyBudgetYuan", Double.NaN)
+        if (budget.isFinite() && budget >= 0.0) monthlyBudgetYuan = budget
+        val override = TomorrowOverride.entries.firstOrNull { it.name == json.optString("tomorrowOverride", "") }
+        if (override != null) tomorrowOverride = override
+    }
 
     private fun encodeSummaryPlan(plan: SummaryPlan): String = JSONObject()
         .put("stages", plan.stages).put("daily", plan.daily)

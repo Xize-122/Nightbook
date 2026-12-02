@@ -55,6 +55,7 @@ import com.nazuna.nightbook.data.Ledger
 import com.nazuna.nightbook.data.TodoEntity
 import com.nazuna.nightbook.ui.rememberLocalClock
 import com.nazuna.nightbook.data.TransactionEntity
+import com.nazuna.nightbook.data.displayTitle
 import com.nazuna.nightbook.ui.BeerGold
 import com.nazuna.nightbook.ui.MintStatus
 import com.nazuna.nightbook.ui.NazunaViolet
@@ -100,14 +101,16 @@ internal fun RecordsScreen(
             onInboxRequestHandled()
         }
     }
-    val month = YearMonth.from(today)
+    val currentMonth = YearMonth.from(today)
+    var monthOffset by rememberSaveable { mutableIntStateOf(0) }
+    val month = currentMonth.plusMonths(monthOffset.toLong())
     val monthStart = remember(month, zone) {
         month.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
     }
     val monthEnd = remember(month, zone) {
         month.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
     }
-    val transactions by remember(dao, month) {
+    val transactions by remember(dao, monthStart, monthEnd) {
         dao.observeTransactions(monthStart, monthEnd)
     }.collectAsState(initial = emptyList())
 
@@ -211,17 +214,20 @@ internal fun RecordsScreen(
                         }
                     }
                 }
+                item(key = "records-month") {
+                    MonthOverview(
+                        month = month,
+                        transactions = transactions,
+                        canGoNext = month < currentMonth,
+                        onPrevious = { monthOffset-- },
+                        onNext = { if (month < currentMonth) monthOffset++ },
+                    )
+                }
                 item(key = "records-month-stats") {
                     MonthlyStatsCard(
                         month = month,
                         transactions = transactions,
                         aggregate = monthlyAggregate,
-                    )
-                }
-                item(key = "records-month") {
-                    MonthOverview(
-                        month = month,
-                        transactions = transactions,
                     )
                 }
                 val confirmed = transactions.filter { row ->
@@ -280,7 +286,7 @@ internal fun RecordsScreen(
                 }
                 val events = buildList {
                     timelineTransactions.filter { it.status == "CONFIRMED" }.forEach { tx ->
-                        add(TimelineItem("bill-${tx.id}", tx.timestamp, "${tx.merchant} · ¥${money(tx.amount)}") { editingBill = tx })
+                        add(TimelineItem("bill-${tx.id}", tx.timestamp, "${tx.displayTitle()} · ¥${money(tx.amount)}") { editingBill = tx })
                     }
                     completedTodos.forEach { task ->
                         val time = task.completedAt ?: return@forEach
@@ -292,6 +298,7 @@ internal fun RecordsScreen(
                             "SAVED" -> ""
                             "EMPTY" -> " · 无新增来源"
                             "NO_CAPTURE" -> " · 无采集记录"
+                            "FAILED_STOPPED" -> " · 失败，已停止重试"
                             "EXPIRED" -> " · 输入已过期"
                             else -> " · 待重试"
                         }
@@ -451,7 +458,13 @@ private fun MonthlyStatsCard(
 }
 
 @Composable
-private fun MonthOverview(month: YearMonth, transactions: List<TransactionEntity>) {
+private fun MonthOverview(
+    month: YearMonth,
+    transactions: List<TransactionEntity>,
+    canGoNext: Boolean,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+) {
     val confirmed = transactions.filter { it.status == "CONFIRMED" }
     val totals = Ledger.totals(confirmed)
     val expense = Ledger.yuan(totals.expense)
@@ -464,18 +477,37 @@ private fun MonthOverview(month: YearMonth, transactions: List<TransactionEntity
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = onPrevious) {
+                Text("‹", color = BeerGold, style = MaterialTheme.typography.headlineSmall)
+            }
+            Text(
+                text = stringResource(R.string.records_month_label, month.year, month.monthValue) + " · 深夜售货机",
+                color = BeerGold,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    letterSpacing = 0.6.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = "tnum",
+                ),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onNext, enabled = canGoNext) {
+                Text(
+                    "›",
+                    color = if (canGoNext) BeerGold else NightInk.muted.copy(alpha = 0.35f),
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.records_month_label, month.year, month.monthValue) + " · 深夜售货机",
-                    color = BeerGold,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        letterSpacing = 0.8.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                )
-                Spacer(Modifier.height(4.dp))
                 Text(
                     text = stringResource(R.string.records_month_expense),
                     color = NightInk.muted,
@@ -484,7 +516,10 @@ private fun MonthOverview(month: YearMonth, transactions: List<TransactionEntity
                 Text(
                     text = "¥" + money(expense),
                     color = NeonRose,
-                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum",
+                    ),
                 )
             }
             Image(
@@ -588,7 +623,7 @@ private fun BillRow(transaction: TransactionEntity, onClick: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = transaction.merchant.ifBlank { stringResource(R.string.unknown_merchant) },
+                        text = transaction.displayTitle().ifBlank { stringResource(R.string.unknown_merchant) },
                         color = NightInk.text,
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
@@ -602,7 +637,7 @@ private fun BillRow(transaction: TransactionEntity, onClick: () -> Unit) {
                 }
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    text = "${transaction.category} · " +
+                    text = "${transaction.merchant} · ${transaction.category} · " +
                         Instant.ofEpochMilli(transaction.timestamp)
                             .atZone(ZoneId.systemDefault())
                             .format(DateTimeFormatter.ofPattern("HH:mm", Locale.SIMPLIFIED_CHINESE)) +
@@ -617,7 +652,10 @@ private fun BillRow(transaction: TransactionEntity, onClick: () -> Unit) {
             Text(
                 text = (if (income) "+" else "-") + "¥" + money(transaction.amount),
                 color = accent,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = "tnum",
+                ),
             )
         }
     }

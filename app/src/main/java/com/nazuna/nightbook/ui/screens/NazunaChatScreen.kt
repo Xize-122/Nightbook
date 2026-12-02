@@ -73,6 +73,7 @@ import com.nazuna.nightbook.data.TableFileParser
 import com.nazuna.nightbook.data.TodoEntity
 import com.nazuna.nightbook.review.ChatTurn
 import com.nazuna.nightbook.review.LlmReviewClient
+import com.nazuna.nightbook.ui.DangerCrimson
 import com.nazuna.nightbook.ui.ModelSelectorBar
 import com.nazuna.nightbook.ui.NazunaViolet
 import com.nazuna.nightbook.ui.NeonRose
@@ -85,6 +86,7 @@ import com.nazuna.nightbook.ui.VendingCyan
 import com.nazuna.nightbook.ui.rememberLocalClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -128,6 +130,9 @@ internal fun NazunaChatScreen(
     var extractingId by remember { mutableStateOf<Long?>(null) }
     val extractedIds = remember { mutableSetOf<Long>() }
     var failedTurn by remember { mutableStateOf<FailedChatTurn?>(null) }
+    var streamingContent by remember { mutableStateOf("") }
+    var streamingReasoning by remember { mutableStateOf("") }
+    var activeStreamJob by remember { mutableStateOf<Job?>(null) }
     val isToday = selectedDate == today.toString()
 
     suspend fun loadMessages(date: String) {
@@ -164,7 +169,7 @@ internal fun NazunaChatScreen(
         }
         onInitialAttachmentHandled()
     }
-    LaunchedEffect(messages.size, sending) {
+    LaunchedEffect(messages.size, sending, streamingContent.length / 40) {
         val count = messages.size + if (sending) 1 else 0
         if (count > 0) listState.animateScrollToItem(count - 1)
     }
@@ -221,18 +226,28 @@ internal fun NazunaChatScreen(
     ) {
         sending = true
         failedTurn = null
-        scope.launch {
-            val result = runCatching {
-                LlmReviewClient.chatWithNazuna(
+        streamingContent = ""
+        streamingReasoning = ""
+        activeStreamJob?.cancel()
+        activeStreamJob = scope.launch {
+            try {
+                val reply = LlmReviewClient.streamChatWithNazuna(
                     context = appContext,
                     history = historySnapshot,
                     userText = displayText,
                     attachedTableMd = tableMd,
                     attachedImageBase64 = imageData,
+                    onDelta = { content, reasoning ->
+                        scope.launch(Dispatchers.Main.immediate) {
+                            streamingContent = content
+                            streamingReasoning = reasoning
+                        }
+                    },
                 )
-            }
-            sending = false
-            result.onSuccess { reply ->
+                sending = false
+                streamingContent = ""
+                streamingReasoning = ""
+                activeStreamJob = null
                 val assistant = ChatMessageEntity(
                     date = requestDate,
                     role = "assistant",
@@ -246,8 +261,34 @@ internal fun NazunaChatScreen(
                 }.getOrNull()
                 if (selectedDate == requestDate) messages = messages + assistant.copy(id = assistantId ?: 0L)
                 if (assistantId == null) onNotify("回复尚未保存，点击回复下方的重试。")
-            }.onFailure { error ->
-                if (error is CancellationException) throw error
+            } catch (cancelled: CancellationException) {
+                val partialText = streamingContent.trim()
+                val partialReason = streamingReasoning.trim()
+                sending = false
+                streamingContent = ""
+                streamingReasoning = ""
+                activeStreamJob = null
+                if (partialText.isNotBlank()) {
+                    val partial = ChatMessageEntity(
+                        date = requestDate,
+                        role = "assistant",
+                        content = "$partialText\n\n（已手动停止生成）",
+                        reasoningContent = partialReason,
+                        attachmentLabel = "",
+                        timestamp = System.currentTimeMillis(),
+                    )
+                    val savedId = runCatching {
+                        withContext(Dispatchers.IO) { dao.insertChatMessage(partial) }
+                    }.getOrNull()
+                    if (selectedDate == requestDate) messages = messages + partial.copy(id = savedId ?: 0L)
+                }
+                onNotify("已停止本次回复。")
+                throw cancelled
+            } catch (error: Exception) {
+                sending = false
+                streamingContent = ""
+                streamingReasoning = ""
+                activeStreamJob = null
                 failedTurn = FailedChatTurn(
                     date = requestDate,
                     history = historySnapshot,
@@ -499,21 +540,40 @@ internal fun NazunaChatScreen(
                     }
                     if (sending) {
                         item(key = "chat-sending") {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.padding(start = 6.dp, top = 2.dp),
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 1.8.dp,
-                                    color = NeonRose,
+                            if (streamingContent.isNotBlank() || streamingReasoning.isNotBlank()) {
+                                ChatBubble(
+                                    message = ChatMessageEntity(
+                                        id = -1L,
+                                        date = selectedDate,
+                                        role = "assistant",
+                                        content = if (streamingContent.isBlank()) "正在思考中… ▍" else "$streamingContent ▍",
+                                        reasoningContent = streamingReasoning,
+                                        attachmentLabel = "",
+                                        timestamp = System.currentTimeMillis(),
+                                    ),
+                                    speakerName = persona.name,
+                                    extracting = false,
+                                    extracted = true,
+                                    onExtractTodo = {},
+                                    showExtractAction = false,
                                 )
-                                Text(
-                                    text = stringResource(R.string.ai_chat_thinking),
-                                    color = NazunaViolet,
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
+                            } else {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(start = 6.dp, top = 2.dp),
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 1.8.dp,
+                                        color = NeonRose,
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.ai_chat_thinking),
+                                        color = NazunaViolet,
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                }
                             }
                         }
                     }
@@ -645,13 +705,23 @@ internal fun NazunaChatScreen(
                     maxLines = 4,
                     shape = RoundedCornerShape(18.dp),
                 )
-                Button(
-                    onClick = ::send,
-                    enabled = isToday && !sending &&
-                        (input.isNotBlank() || pendingImagePath != null || pendingTableMd != null),
-                    shape = RoundedCornerShape(18.dp),
-                ) {
-                    Text(stringResource(R.string.chat_send))
+                if (sending) {
+                    OutlinedButton(
+                        onClick = { activeStreamJob?.cancel() },
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, DangerCrimson.copy(alpha = 0.7f)),
+                    ) {
+                        Text("停止", color = DangerCrimson)
+                    }
+                } else {
+                    Button(
+                        onClick = ::send,
+                        enabled = isToday &&
+                            (input.isNotBlank() || pendingImagePath != null || pendingTableMd != null),
+                        shape = RoundedCornerShape(18.dp),
+                    ) {
+                        Text(stringResource(R.string.chat_send))
+                    }
                 }
             }
             if (!isToday) {
@@ -720,6 +790,7 @@ private fun ChatBubble(
     extracting: Boolean,
     extracted: Boolean,
     onExtractTodo: () -> Unit,
+    showExtractAction: Boolean = true,
 ) {
     val fromUser = message.role == "user"
     val bubbleShape = RoundedCornerShape(
@@ -790,20 +861,22 @@ private fun ChatBubble(
                 )
                 if (!fromUser) {
                     ThoughtDisclosure(text = message.reasoningContent)
-                    TextButton(
-                        onClick = onExtractTodo,
-                        enabled = !extracting && !extracted,
-                        contentPadding = PaddingValues(0.dp),
-                    ) {
-                        Text(
-                            text = when {
-                                extracted -> stringResource(R.string.chat_extracted)
-                                extracting -> stringResource(R.string.chat_extracting)
-                                else -> stringResource(R.string.chat_extract_todo)
-                            },
-                            color = if (extracted) NightInk.muted else NightInk.healthy,
-                            style = MaterialTheme.typography.labelSmall,
-                        )
+                    if (showExtractAction) {
+                        TextButton(
+                            onClick = onExtractTodo,
+                            enabled = !extracting && !extracted,
+                            contentPadding = PaddingValues(0.dp),
+                        ) {
+                            Text(
+                                text = when {
+                                    extracted -> stringResource(R.string.chat_extracted)
+                                    extracting -> stringResource(R.string.chat_extracting)
+                                    else -> stringResource(R.string.chat_extract_todo)
+                                },
+                                color = if (extracted) NightInk.muted else NightInk.healthy,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
                     }
                 }
             }

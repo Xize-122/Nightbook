@@ -78,6 +78,9 @@ import com.nazuna.nightbook.data.NotificationParser
 import com.nazuna.nightbook.data.ReviewTodoMatcher
 import com.nazuna.nightbook.data.SmartBillParser
 import com.nazuna.nightbook.data.TodoEntity
+import com.nazuna.nightbook.data.displayTitle
+import com.nazuna.nightbook.ui.BillItemTitleField
+import com.nazuna.nightbook.ui.merchantItemTitleSuggestion
 import com.nazuna.nightbook.data.TransactionEntity
 import com.nazuna.nightbook.review.PhoneStats
 import com.nazuna.nightbook.review.PhoneStatsCollector
@@ -727,7 +730,7 @@ private fun PendingTransactionCard(
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = transaction.merchant.ifBlank { stringResource(R.string.unknown_merchant) },
+                        text = transaction.displayTitle().ifBlank { stringResource(R.string.unknown_merchant) },
                         color = NightInk.text,
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,
@@ -744,7 +747,10 @@ private fun PendingTransactionCard(
                 Text(
                     text = (if (income) "+" else "-") + "¥" + money(transaction.amount),
                     color = accent,
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.Medium,
+                        fontFeatureSettings = "tnum",
+                    ),
                 )
             }
         }
@@ -981,9 +987,14 @@ internal fun TransactionEditorDialog(
         Ledger.yuan(it).toString()
     }.orEmpty()) }
     var linkedTodo by remember { mutableStateOf<TodoEntity?>(null) }
+    var enteredItemTitle by rememberSaveable(existing?.id) {
+        mutableStateOf(existing?.itemTitle)
+    }
     var merchant by rememberSaveable(existing?.id) {
         mutableStateOf(existing?.merchant ?: initialMerchant)
     }
+    val suggestedItemTitle = merchantItemTitleSuggestion(dao, merchant, enabled = enteredItemTitle == null)
+    val itemTitle = enteredItemTitle ?: suggestedItemTitle
     var type by rememberSaveable(existing?.id) {
         mutableStateOf(existing?.type ?: initialType.takeIf {
             it == NotificationParser.TYPE_EXPENSE || it == NotificationParser.TYPE_INCOME
@@ -1134,6 +1145,12 @@ internal fun TransactionEditorDialog(
                         .focusRequester(focusRequester),
                 )
                 Spacer(Modifier.height(10.dp))
+                BillItemTitleField(
+                    title = itemTitle,
+                    onChange = { candidate -> enteredItemTitle = candidate },
+                    dao = dao,
+                )
+                Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = merchant,
                     onValueChange = { merchant = it.take(60) },
@@ -1245,6 +1262,7 @@ internal fun TransactionEditorDialog(
                                             amount = rounded,
                                             type = type,
                                             merchant = merchantValue,
+                                            itemTitle = itemTitle.trim(),
                                             category = category,
                                             channel = defaultChannel,
                                             note = billNote.trim(),
@@ -1261,6 +1279,7 @@ internal fun TransactionEditorDialog(
                                             amount = rounded,
                                             type = type,
                                             merchant = merchantValue,
+                                            itemTitle = itemTitle.trim(),
                                             category = category,
                                         ),
                                     )

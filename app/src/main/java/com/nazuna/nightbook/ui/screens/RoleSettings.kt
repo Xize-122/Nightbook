@@ -19,7 +19,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -29,6 +31,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +58,7 @@ import com.nazuna.nightbook.data.DualProfileEntryEntity
 import com.nazuna.nightbook.data.NightbookDao
 import com.nazuna.nightbook.data.ProfileSide
 import com.nazuna.nightbook.review.DualProfileContextBuilder
+import com.nazuna.nightbook.ui.BeerGold
 import com.nazuna.nightbook.ui.BgObsidian
 import com.nazuna.nightbook.ui.BorderHairline
 import com.nazuna.nightbook.ui.DangerCrimson
@@ -66,6 +70,7 @@ import com.nazuna.nightbook.ui.NightSectionHeader
 import com.nazuna.nightbook.ui.SurfaceElevated
 import com.nazuna.nightbook.ui.TextPrimary
 import com.nazuna.nightbook.ui.TextSecondary
+import com.nazuna.nightbook.ui.VendingCyan
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -175,9 +180,10 @@ internal fun DualProfileSettings(
     var side by rememberSaveable { mutableStateOf(ProfileSide.USER) }
     val drafts = rememberSaveableStateHolder()
     val entries = if (side == ProfileSide.USER) userEntries else characterEntries
+    var editing by remember { mutableStateOf<DualProfileEntryEntity?>(null) }
     var deleting by remember { mutableStateOf<DualProfileEntryEntity?>(null) }
     NightCard(Modifier.fillMaxWidth()) {
-        NightSectionHeader("双档案")
+        NightSectionHeader("双档案", subtitle = "支持编辑条目与优先级权重（高权重优先注入）")
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(side == ProfileSide.USER, { side = ProfileSide.USER }, { Text("用户档案（关于我）") })
             FilterChip(side == ProfileSide.CHARACTER, { side = ProfileSide.CHARACTER }, { Text("角色档案（关于七草荠）") })
@@ -195,8 +201,15 @@ internal fun DualProfileSettings(
                         Modifier.fillMaxWidth(), color = SurfaceElevated,
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
                     ) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
                             NightBadge(entry.category, modifier = Modifier.weight(1f, fill = false))
+                            if (entry.weight > 0) {
+                                NightBadge("权重 ${entry.weight}", accent = BeerGold)
+                            }
                             Spacer(Modifier.weight(1f))
                             Switch(
                                 checked = entry.enabled, enabled = !updating,
@@ -216,6 +229,9 @@ internal fun DualProfileSettings(
                                 },
                                 modifier = Modifier.semantics { contentDescription = "启用${entry.category}条目" },
                             )
+                            IconButton(onClick = { editing = entry }) {
+                                Icon(Icons.Outlined.Edit, contentDescription = "编辑档案条目", tint = VendingCyan)
+                            }
                             IconButton(onClick = { deleting = entry }) {
                                 Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除档案条目", tint = DangerCrimson)
                             }
@@ -226,6 +242,25 @@ internal fun DualProfileSettings(
                 }
             }
         }
+    }
+    editing?.let { entry ->
+        DualProfileEditDialog(
+            entry = entry,
+            onDismiss = { editing = null },
+            onSave = { updated ->
+                scope.launch {
+                    try {
+                        dao.upsertDualProfileEntry(updated.copy(updatedAt = System.currentTimeMillis()))
+                        editing = null
+                        onNotify("档案条目已更新。")
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        onNotify("更新失败，请重试。")
+                    }
+                }
+            },
+        )
     }
     deleting?.let { entry ->
         DeleteConfirmationDialog(
@@ -238,16 +273,76 @@ internal fun DualProfileSettings(
     }
 }
 
+private val PROFILE_WEIGHT_OPTIONS = listOf(0 to "普通 (0)", 5 to "重要 (5)", 10 to "核心 (10)")
+
+@Composable
+private fun DualProfileEditDialog(
+    entry: DualProfileEntryEntity,
+    onDismiss: () -> Unit,
+    onSave: (DualProfileEntryEntity) -> Unit,
+) {
+    val categories = if (entry.profileSide == ProfileSide.USER.name) {
+        listOf("偏好", "作息", "消费观", "工作学习", "忌讳")
+    } else {
+        listOf("语癖", "共同记忆", "关系设定", "互动边界", "彩蛋")
+    }
+    var category by rememberSaveable(entry.id) { mutableStateOf(entry.category.ifBlank { categories.first() }) }
+    var content by rememberSaveable(entry.id) { mutableStateOf(entry.content) }
+    var weight by rememberSaveable(entry.id) { mutableStateOf(entry.weight) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SurfaceElevated,
+        title = { Text("编辑档案条目", color = TextPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    categories.forEach { option ->
+                        FilterChip(category == option, { category = option }, { Text(option) })
+                    }
+                }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PROFILE_WEIGHT_OPTIONS.forEach { (value, label) ->
+                        FilterChip(weight == value, { weight = value }, { Text(label) })
+                    }
+                }
+                OutlinedTextField(
+                    value = content,
+                    onValueChange = { content = it.take(800) },
+                    label = { Text("内容") },
+                    minLines = 2,
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = content.isNotBlank(),
+                onClick = { onSave(entry.copy(category = category, content = content.trim(), weight = weight)) },
+            ) { Text("保存") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消", color = TextSecondary) }
+        },
+    )
+}
+
 @Composable
 private fun ProfileEntryForm(dao: NightbookDao, side: ProfileSide, onNotify: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     val categories = if (side == ProfileSide.USER) listOf("偏好", "作息", "消费观", "工作学习", "忌讳")
     else listOf("语癖", "共同记忆", "关系设定", "互动边界", "彩蛋")
     var category by rememberSaveable { mutableStateOf(categories.first()) }
+    var weight by rememberSaveable { mutableStateOf(0) }
     var content by rememberSaveable { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         categories.forEach { option -> FilterChip(category == option, { category = option }, { Text(option) }) }
+    }
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        PROFILE_WEIGHT_OPTIONS.forEach { (value, label) ->
+            FilterChip(weight == value, { weight = value }, { Text(label) })
+        }
     }
     OutlinedTextField(content, { content = it.take(800) }, label = { Text("内容") },
         minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth())
@@ -255,11 +350,17 @@ private fun ProfileEntryForm(dao: NightbookDao, side: ProfileSide, onNotify: (St
         Button(
             enabled = content.isNotBlank() && !saving, onClick = {
                 saving = true
-                val entry = DualProfileEntryEntity(profileSide = side.name, category = category, content = content.trim())
+                val entry = DualProfileEntryEntity(
+                    profileSide = side.name,
+                    category = category,
+                    content = content.trim(),
+                    weight = weight,
+                )
                 scope.launch {
                     try {
                         dao.upsertDualProfileEntry(entry)
                         content = ""
+                        weight = 0
                         onNotify("已录入双档案。")
                     } catch (cancelled: CancellationException) {
                         throw cancelled

@@ -88,6 +88,30 @@ abstract class NightbookDao {
     @Insert
     abstract suspend fun insertTransaction(row: TransactionEntity): Long
 
+    @Query(
+        """
+        SELECT TRIM(itemTitle) AS title FROM (
+            SELECT itemTitle, timestamp FROM transactions
+            WHERE status = 'CONFIRMED' AND TRIM(itemTitle) != ''
+            ORDER BY timestamp DESC, id DESC LIMIT 200
+        )
+        GROUP BY TRIM(itemTitle)
+        ORDER BY COUNT(*) DESC, MAX(timestamp) DESC, title
+        LIMIT :limit
+        """,
+    )
+    abstract suspend fun recentFrequentItemTitles(limit: Int = 8): List<String>
+
+    @Query(
+        """
+        SELECT TRIM(itemTitle) FROM transactions
+        WHERE status = 'CONFIRMED' AND TRIM(itemTitle) != ''
+            AND TRIM(merchant) = TRIM(:merchant) COLLATE NOCASE
+        ORDER BY timestamp DESC, id DESC LIMIT 1
+        """,
+    )
+    abstract suspend fun latestItemTitleForMerchant(merchant: String): String?
+
     @Query("SELECT * FROM transactions WHERE sourceKey = :key")
     abstract fun observeReceipt(key: String): Flow<TransactionEntity?>
 
@@ -142,7 +166,13 @@ abstract class NightbookDao {
         val id = if (mergeId == null) insertTransaction(row) else {
             val found = requireNotNull(transaction(mergeId))
             require(found.status != "IGNORED" || found.sourceKey == row.sourceKey)
-            correctTransaction(row.copy(id = mergeId, sourceKey = found.sourceKey ?: row.sourceKey))
+            correctTransaction(
+                row.copy(
+                    id = mergeId,
+                    sourceKey = found.sourceKey ?: row.sourceKey,
+                    itemTitle = row.itemTitle.ifBlank { found.itemTitle },
+                ),
+            )
             mergeId
         }
         if (todo != null) insertTodo(todo.copy(transactionId = id))
@@ -332,11 +362,27 @@ abstract class NightbookDao {
     @Upsert
     abstract suspend fun upsertDailyReview(row: DailyReviewEntity)
 
-    /** Keeps the review and its newly drafted todos all-or-nothing. */
+    /** Keeps the review and its newly drafted todos all-or-nothing, preserving biweekly sections. */
     @Transaction
     open suspend fun saveNightlyReview(review: DailyReviewEntity, newTodos: List<TodoEntity>) {
         val current = dailyReview(review.date)
-        if ((current?.coverageEnd ?: 0) <= (review.coverageEnd ?: review.createdAt)) upsertDailyReview(review)
+        if (current == null) {
+            upsertDailyReview(review)
+        } else {
+            val useIncoming = (current.coverageEnd ?: current.createdAt) <= (review.coverageEnd ?: review.createdAt)
+            val latest = if (useIncoming) review else current
+            val other = if (useIncoming) current else review
+            val merged = if (latest.reviewType != "BIWEEKLY" && other.reviewType == "BIWEEKLY") {
+                val comparison = other.summary.substringAfter(BIWEEKLY_REVIEW_SEPARATOR, other.summary)
+                latest.copy(
+                    summary = latest.summary.trimEnd() + BIWEEKLY_REVIEW_SEPARATOR + comparison,
+                    reviewType = "BIWEEKLY",
+                )
+            } else {
+                latest
+            }
+            if (merged != current) upsertDailyReview(merged)
+        }
         saveReviewTodos(newTodos)
     }
 
@@ -381,7 +427,7 @@ abstract class NightbookDao {
 
     @Query(
         "SELECT * FROM summary_windows WHERE endMillis <= :until " +
-            "AND (endMillis > :cursor OR state IN ('PENDING', 'RETRY'))",
+            "AND (endMillis > :cursor OR state IN ('PENDING', 'RETRY', 'RUNNING'))",
     )
     internal abstract suspend fun summaryWindowsForScheduling(cursor: Long, until: Long): List<SummaryWindowEntity>
 
@@ -406,7 +452,7 @@ abstract class NightbookDao {
         review: PhasedReviewEntity?,
         todos: List<TodoEntity> = emptyList(),
     ) {
-        if (summaryWindow(window.id)?.state in setOf("SAVED", "EMPTY", "EXPIRED", "NO_CAPTURE")) return
+        if (summaryWindow(window.id)?.state in setOf("SAVED", "EMPTY", "EXPIRED", "NO_CAPTURE", "FAILED_STOPPED")) return
         val reviewId = review?.let { insertPhasedReview(it) }
         saveReviewTodos(todos)
         saveSummaryWindow(window.copy(reviewId = reviewId))

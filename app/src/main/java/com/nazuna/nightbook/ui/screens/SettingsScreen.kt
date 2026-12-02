@@ -863,6 +863,9 @@ internal fun SettingsScreen(
     }
 
     fun LazyListScope.modelSettings() {
+        item(key = "settings-api-usage") {
+            ApiUsageCard()
+        }
         item(key = "settings-ai-heading") {
             NightSectionHeader(
                 title = stringResource(R.string.settings_ai_title),
@@ -1184,6 +1187,9 @@ internal fun SettingsScreen(
         item(key = "settings-schedule-health") {
             ScheduleHealthSettings(permissionsChanged = permissionRefreshTick, onNotify = onNotify)
         }
+        item(key = "settings-schedule-trace") {
+            ScheduleTraceCard()
+        }
         item(key = "settings-auto-summary") {
             SummaryPlanEditor(plan, prefs.lastAutoSummaryMillis, onSave = {
                 prefs.summaryPlan = it
@@ -1483,7 +1489,7 @@ internal fun SettingsScreen(
     fun LazyListScope.dataSettings() {
         item(key = "settings-version") {
             val version = remember(context) {
-                context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.4.5"
+                context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.5.1"
             }
             val databaseStatus by produceState("正在检查数据库…", database) {
                 value = try {

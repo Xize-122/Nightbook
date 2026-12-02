@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.PowerManager
 import android.util.Log
+import com.nazuna.nightbook.MainActivity
 import com.nazuna.nightbook.data.AppPrefs
 import com.nazuna.nightbook.data.NightbookDao
 import com.nazuna.nightbook.data.NightbookDatabase
@@ -36,12 +37,22 @@ data class SummaryScheduleHealth(val exactAlarmsAllowed: Boolean, val batteryOpt
 object SummaryScheduler {
     const val ACTION_RUN_SUMMARY = "com.nazuna.nightbook.action.RUN_AUTO_SUMMARY"
     internal const val EARLY_TRIGGER_TOLERANCE_MS = 30_000L
+    internal const val MAX_WINDOW_RETRIES = 2
+    internal const val EXTRA_SCHEDULED_AT = "scheduled_at"
     private const val TAG = "SummaryScheduler"
     private const val RETRY_MILLIS = 15 * 60 * 1000L
-    private val terminalStates = setOf("EMPTY", "SAVED", "EXPIRED", "NO_CAPTURE")
+    private val terminalStates = setOf("EMPTY", "SAVED", "EXPIRED", "NO_CAPTURE", "FAILED_STOPPED")
     private val runMutex = Mutex()
     private val alarmMutex = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    internal fun failedWindow(row: SummaryWindowEntity): SummaryWindowEntity {
+        val count = row.retryCount + 1
+        return row.copy(
+            retryCount = count,
+            state = if (count >= MAX_WINDOW_RETRIES) "FAILED_STOPPED" else "RETRY",
+        )
+    }
 
     internal fun due(plan: SummaryPlan, cursor: Long, now: Long, zone: ZoneId): List<SummaryWindow> {
         val effectiveNow = now + EARLY_TRIGGER_TOLERANCE_MS
@@ -51,23 +62,44 @@ object SummaryScheduler {
         return plan.windows(start, end, zone).filter { it.end.toEpochMilli() in (cursor + 1)..effectiveNow }
     }
 
+    private val SummaryWindowEntity.coverage: SummaryCoverage
+        get() = SummaryCoverage(reportDate, kind == "DAILY", startMillis, endMillis)
+
     private data class DueWindow(val window: SummaryWindow, val savedRow: SummaryWindowEntity?)
 
     private suspend fun dueWindows(
         dao: NightbookDao, plan: SummaryPlan, cursor: Long, now: Long, zone: ZoneId,
     ): List<DueWindow> {
         val effectiveNow = now + EARLY_TRIGGER_TOLERANCE_MS
-        val rows = dao.summaryWindowsForScheduling(cursor, effectiveNow).associateBy { it.id }
-        val unfinished = rows.values.filter {
-            val enabled = if (it.kind == "DAILY") plan.daily else plan.stages
-            enabled && (it.state == "PENDING" || it.state == "RETRY")
-        }.map {
-            SummaryWindow(it.id, it.kind, LocalDate.parse(it.reportDate),
-                Instant.ofEpochMilli(it.startMillis), Instant.ofEpochMilli(it.endMillis))
-        }
-        return (unfinished + due(plan, cursor, now, zone)).distinctBy { it.id }
+        val cutoff = now - 7 * 86_400_000L
+        val rows = dao.summaryWindowsForScheduling(cutoff, effectiveNow)
+        val byId = rows.associateBy { it.id }
+        val byCoverage = rows.groupBy { it.coverage }
+        val unfinished = rows
+            .filter { it.state in setOf("PENDING", "RETRY", "RUNNING") }
+            .groupBy { LocalDate.parse(it.reportDate) }
+            .flatMap { (date, pending) ->
+                val ids = pending.mapTo(hashSetOf()) { it.id }
+                val coverages = pending.mapTo(hashSetOf()) { it.coverage }
+                plan.windows(date, date, zone).filter {
+                    it.end.toEpochMilli() <= effectiveNow && (it.id in ids || it.coverage in coverages)
+                }
+            }
+        return (unfinished + due(plan, maxOf(cursor, cutoff), now, zone))
+            .distinctBy { it.coverage }
             .sortedWith(compareBy({ it.end }, { it.kind == "DAILY" }, { it.start }))
-            .map { DueWindow(it, rows[it.id]) }
+            .map { window ->
+                val candidates = byCoverage[window.coverage].orEmpty() + listOfNotNull(byId[window.id])
+                val saved = candidates.maxWithOrNull(
+                    compareBy<SummaryWindowEntity>(
+                        { it.state == "SAVED" },
+                        { it.state in terminalStates },
+                        { it.retryCount },
+                        { it.id == window.id },
+                    ),
+                )
+                DueWindow(if (saved == null) window else window.copy(id = saved.id), saved)
+            }
     }
 
     fun diagnoseScheduleHealth(context: Context): SummaryScheduleHealth {
@@ -77,55 +109,78 @@ object SummaryScheduler {
         return SummaryScheduleHealth(exact, power?.isIgnoringBatteryOptimizations(context.packageName) == true)
     }
 
-    fun scheduleNext(context: Context, startFailed: Boolean = false, jobQueued: Boolean = false): Job =
-        scope.launch { scheduleAlarm(context.applicationContext, watchdog = startFailed || jobQueued) }
-
-    private suspend fun scheduleAlarm(app: Context, watchdog: Boolean = false): Unit = alarmMutex.withLock {
-        try {
-            val prefs = AppPrefs(app)
-            val plan = prefs.summaryPlan
-            val now = System.currentTimeMillis()
-            val zone = ZoneId.systemDefault()
-            val cursor = prefs.summaryCursor
-            val effectiveNow = now + EARLY_TRIGGER_TOLERANCE_MS
-            val dao = NightbookDatabase.get(app).dao()
-            val pending = dueWindows(dao, plan, cursor, now, zone).filter { it.savedRow?.state !in terminalStates }
-            val floor = now + if (watchdog) RETRY_MILLIS else 2_000L
-            val dueTarget = pending.minOfOrNull {
-                maxOf(floor, it.window.end.toEpochMilli(), prefs.summaryWindowRetryAt(it.window.id))
-            }
-            val next = plan.next(Instant.ofEpochMilli(maxOf(effectiveNow, cursor)), zone)
-                .firstOrNull()?.first()?.end?.toEpochMilli()
-            val target = listOfNotNull(dueTarget, next).minOrNull()
-            val alarm = app.getSystemService(AlarmManager::class.java) ?: return@withLock
-            val pendingIntent = PendingIntent.getBroadcast(
-                app, 7502, Intent(app, SummaryAlarmReceiver::class.java).setAction(ACTION_RUN_SUMMARY),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
-            if (target == null) {
-                alarm.cancel(pendingIntent)
-                return@withLock
-            }
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarm.canScheduleExactAlarms()) {
-                try {
-                    alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target, pendingIntent)
-                    return@withLock
-                } catch (_: SecurityException) {
-                    // The permission can change between the check and scheduling.
-                }
-            }
-            alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target, pendingIntent)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            Log.w(TAG, "Unable to schedule summary", failure)
-        }
+    fun scheduleNext(
+        context: Context,
+        startFailed: Boolean = false,
+        jobQueued: Boolean = false,
+        traceId: Long? = null,
+    ): Job = scope.launch {
+        scheduleAlarm(context.applicationContext, watchdog = startFailed || jobQueued, traceId = traceId)
     }
 
-    suspend fun runDue(context: Context): Unit = runMutex.withLock {
+    private suspend fun scheduleAlarm(app: Context, watchdog: Boolean = false, traceId: Long? = null): Unit =
+        alarmMutex.withLock {
+            val trace = ScheduleTraceLog(app)
+            try {
+                val prefs = AppPrefs(app)
+                val plan = prefs.summaryPlan
+                val now = System.currentTimeMillis()
+                val zone = ZoneId.systemDefault()
+                val cursor = prefs.summaryCursor
+                val dao = NightbookDatabase.get(app).dao()
+                val pending = dueWindows(dao, plan, cursor, now, zone).filter { it.savedRow?.state !in terminalStates }
+                val floor = now + if (watchdog) RETRY_MILLIS else 2_000L
+                val dueTarget = pending.minOfOrNull {
+                    maxOf(floor, it.window.end.toEpochMilli(), prefs.summaryWindowRetryAt(it.window.id))
+                }
+                val next = plan.next(Instant.ofEpochMilli(maxOf(now, cursor)), zone)
+                    .firstOrNull()?.first()?.end?.toEpochMilli()
+                val target = listOfNotNull(dueTarget, next).minOrNull()
+                val alarm = app.getSystemService(AlarmManager::class.java) ?: return@withLock
+                val pendingIntent = PendingIntent.getBroadcast(
+                    app,
+                    7502,
+                    Intent(app, SummaryAlarmReceiver::class.java)
+                        .setAction(ACTION_RUN_SUMMARY)
+                        .putExtra(EXTRA_SCHEDULED_AT, target ?: 0L),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+                if (target == null) {
+                    alarm.cancel(pendingIntent)
+                    trace.registered(traceId, 0)
+                    return@withLock
+                }
+                val show = PendingIntent.getActivity(
+                    app,
+                    7504,
+                    Intent(app, MainActivity::class.java),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+                try {
+                    alarm.setAlarmClock(AlarmManager.AlarmClockInfo(target, show), pendingIntent)
+                } catch (alarmFailure: RuntimeException) {
+                    Log.w(TAG, "Alarm clock unavailable; falling back to wakeup alarm", alarmFailure)
+                    try {
+                        alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target, pendingIntent)
+                    } catch (_: SecurityException) {
+                        alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target, pendingIntent)
+                        trace.outcome(traceId, "INEXACT_ALARM")
+                    }
+                }
+                trace.registered(traceId, target)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Log.w(TAG, "Unable to schedule summary", failure)
+                trace.outcome(traceId, "ALARM_REGISTRATION_FAILED")
+            }
+        }
+
+    suspend fun runDue(context: Context, traceId: Long? = null): Unit = runMutex.withLock {
         val app = context.applicationContext
         val prefs = AppPrefs(app)
         val plan = prefs.summaryPlan
+        val trace = ScheduleTraceLog(app)
         val dao = NightbookDatabase.get(app).dao()
         val now = System.currentTimeMillis()
         val cursor = prefs.summaryCursor
@@ -134,9 +189,10 @@ object SummaryScheduler {
         var saved = 0
         var contiguous = true
         try {
-            for ((end, group) in dueWindows(dao, plan, cursor, now, zone).groupBy { it.window.end }) {
+            val due = dueWindows(dao, plan, cursor, now, zone)
+            if (due.isEmpty()) trace.outcome(traceId, "NO_DUE_WINDOWS")
+            for ((end, group) in due.groupBy { it.window.end }) {
                 if (prefs.summaryPlan != plan || zone != ZoneId.systemDefault()) break
-                // Start the job on an early alarm, then read the full window once it closes.
                 val untilEnd = end.toEpochMilli() - System.currentTimeMillis()
                 if (untilEnd in 1..EARLY_TRIGGER_TOLERANCE_MS) delay(untilEnd)
                 if (end.toEpochMilli() > System.currentTimeMillis() ||
@@ -144,42 +200,69 @@ object SummaryScheduler {
                 ) break
                 var groupTerminal = true
                 for ((window, stored) in group) {
-                    val row = stored ?: dao.summaryWindow(window.id) ?: SummaryWindowEntity(
-                        id = window.id, reportDate = window.reportDate.toString(), kind = window.kind,
-                        startMillis = window.start.toEpochMilli(), endMillis = window.end.toEpochMilli(),
+                    val savedRow = stored ?: dao.summaryWindow(window.id)
+                    var row = savedRow?.copy(
+                        startMillis = window.start.toEpochMilli(),
+                        endMillis = window.end.toEpochMilli(),
+                    ) ?: SummaryWindowEntity(
+                        id = window.id,
+                        reportDate = window.reportDate.toString(),
+                        kind = window.kind,
+                        startMillis = window.start.toEpochMilli(),
+                        endMillis = window.end.toEpochMilli(),
                         state = "PENDING",
                     )
                     if (row.state in terminalStates) {
                         prefs.setSummaryWindowRetryAt(window.id, 0)
                         continue
                     }
+                    if (row.state == "RUNNING") {
+                        row = failedWindow(row)
+                        dao.saveSummaryWindow(row)
+                        trace.outcome(traceId, "${window.id} · ${row.state} · INTERRUPTED")
+                        if (row.state in terminalStates) continue
+                    }
                     val expired = window.end <= cutoff
                     if (!expired && prefs.summaryWindowRetryAt(window.id) > System.currentTimeMillis()) {
                         groupTerminal = false
+                        trace.outcome(traceId, "${window.id} · RETRY_WAIT")
                         continue
                     }
                     try {
                         if (expired) {
                             dao.saveSummaryWindow(row.copy(state = "EXPIRED"))
+                            trace.outcome(traceId, "${window.id} · EXPIRED")
                         } else {
-                            dao.saveSummaryWindow(row.copy(state = "PENDING"))
-                            if (saveWindow(app, prefs, dao, window, row, cutoff, zone)) saved++
+                            dao.saveSummaryWindow(row.copy(state = "RUNNING"))
+                            val state = saveWindow(app, prefs, dao, window, row, cutoff, zone)
+                            if (state == "SAVED") saved++
+                            trace.outcome(traceId, "${window.id} · $state")
                             prefs.lastAutoSummaryMillis = maxOf(prefs.lastAutoSummaryMillis, row.endMillis)
                         }
                         prefs.setSummaryWindowRetryAt(window.id, 0)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (failure: Exception) {
-                        groupTerminal = false
                         Log.w(TAG, "Summary window failed", failure)
-                        prefs.setSummaryWindowRetryAt(window.id, System.currentTimeMillis() + RETRY_MILLIS)
+                        val failed = failedWindow(row)
                         try {
-                            dao.saveSummaryWindow(row.copy(state = "RETRY"))
+                            dao.saveSummaryWindow(failed)
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (writeFailure: Exception) {
+                            groupTerminal = false
+                            prefs.setSummaryWindowRetryAt(window.id, System.currentTimeMillis() + RETRY_MILLIS)
+                            trace.outcome(traceId, "${window.id} · RETRY_STATE_WRITE_FAILED")
                             Log.w(TAG, "Unable to save summary retry state", writeFailure)
+                            continue
                         }
+                        val retrying = failed.state == "RETRY"
+                        if (retrying) groupTerminal = false
+                        prefs.setSummaryWindowRetryAt(
+                            window.id,
+                            if (retrying) System.currentTimeMillis() + RETRY_MILLIS else 0,
+                        )
+                        trace.outcome(traceId, "${window.id} · ${failed.state} (${failed.retryCount}/$MAX_WINDOW_RETRIES)")
                     }
                 }
                 if (!groupTerminal && end.toEpochMilli() > cursor) contiguous = false
@@ -189,7 +272,7 @@ object SummaryScheduler {
                 NazunaNotifier.refresh(app, NazunaStatus.AutoSummary("已保存 ${saved} 份总结，可在漫游笔记查看。"))
             }
         } finally {
-            withContext(NonCancellable) { scheduleAlarm(app) }
+            withContext(NonCancellable) { scheduleAlarm(app, traceId = traceId) }
         }
     }
 
@@ -201,30 +284,38 @@ object SummaryScheduler {
         row: SummaryWindowEntity,
         cutoff: Instant,
         zone: ZoneId,
-    ): Boolean {
+    ): String {
         if (window.kind == "DAILY") {
-            when (val result = LlmReviewClient.run(app, window = window, zone = zone)) {
+            when (val result = LlmReviewClient.run(app, window = window, zone = zone, usageSource = ApiUsageSource.AUTO_REVIEW)) {
                 is ReviewOutcome.Success -> prefs.markReviewSucceeded(result.windowEndMillis)
                 is ReviewOutcome.Failure -> throw AiException(result.reason)
             }
-            return true
+            return "SAVED"
         }
         val start = row.startMillis
         val end = row.endMillis
         AiMessageFilter.screenPending(app, maxBatches = 3, start = start, end = end)
-        val hasData = dao.countNotifLogsInRange(start, end) > 0 ||
+        val selection = selectReviewNotifications(dao.notifLogsInRange(start, end))
+        val hasData = selection.selected.isNotEmpty() ||
             reviewTransactions(dao.transactionsInRange(start, end)).isNotEmpty()
         if (!hasData && window.start >= cutoff) {
             val state = if (prefs.listenerConnectedAt <= 0) "NO_CAPTURE" else "EMPTY"
             dao.finishStage(row.copy(state = state), null)
-            return false
+            return state
         }
-        val result = LlmReviewClient.runPhasedReview(app, start, end, screen = false, zone = zone)
+        val result = LlmReviewClient.runPhasedReview(
+            context = app,
+            startTime = start,
+            endTime = end,
+            screen = false,
+            zone = zone,
+            usageSource = ApiUsageSource.AUTO_REVIEW,
+        )
         dao.finishStage(
             row.copy(state = "SAVED"),
             result.toEntity(start, end, prefs.activeModelId, System.currentTimeMillis()),
             result.immediateDrafts + result.laterDrafts,
         )
-        return true
+        return "SAVED"
     }
 }

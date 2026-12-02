@@ -1,8 +1,12 @@
 package com.nazuna.nightbook.review
 
 import okhttp3.HttpUrl
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okio.BufferedSink
 
 internal fun modelServiceUrl(baseUrl: String, resource: String): HttpUrl {
     val url = baseUrl.toHttpUrlOrNull() ?: throw IllegalArgumentException("Invalid model endpoint")
@@ -15,6 +19,20 @@ internal fun modelRequest(baseUrl: String, apiKey: String, resource: String): Re
     Request.Builder().url(modelServiceUrl(baseUrl, resource))
         .header("Authorization", "Bearer ${apiKey.trim()}")
         .header("Accept", "application/json")
+
+private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+internal fun modelCompletionBody(json: String): RequestBody {
+    val body = json.toRequestBody(jsonMediaType)
+    return object : RequestBody() {
+        override fun contentType() = body.contentType()
+        override fun contentLength() = body.contentLength()
+        override fun writeTo(sink: BufferedSink) = body.writeTo(sink)
+
+        // OkHttp can follow a 503 with Retry-After: 0 even with connection retries disabled.
+        override fun isOneShot() = true
+    }
+}
 
 internal fun deepSeekBalanceRequest(baseUrl: String, apiKey: String): Request? =
     if (!isDeepSeekEndpoint(baseUrl) || apiKey.isBlank()) null

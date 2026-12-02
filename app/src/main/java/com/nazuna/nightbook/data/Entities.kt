@@ -43,7 +43,10 @@ data class TransactionEntity(
     val personalCents: Long? = null,
     val settlesId: Long? = null,
     val sourceKey: String? = null,
+    @ColumnInfo(defaultValue = "''") val itemTitle: String = "",
 )
+
+fun TransactionEntity.displayTitle(): String = itemTitle.ifBlank { note.ifBlank { merchant } }
 
 /** A single day's task. [date] is a local-date key in yyyy-MM-dd form. */
 @Entity(tableName = "todos", indices = [Index(value = ["date"]), Index(value = ["parentId"]), Index(value = ["transactionId"])])
@@ -62,6 +65,8 @@ data class TodoEntity(
     val transactionId: Long? = null,
     val similarityNote: String? = null,
 )
+
+internal const val BIWEEKLY_REVIEW_SEPARATOR = "\n\n【双周复盘】\n"
 
 /** One nightly review per local day. [date] is both the key and the human-readable day. */
 @Entity(tableName = "daily_reviews")
@@ -140,6 +145,7 @@ data class SummaryWindowEntity(
     val endMillis: Long,
     val state: String,
     val reviewId: Long? = null,
+    @ColumnInfo(defaultValue = "0") val retryCount: Int = 0,
 )
 
 @Entity(tableName = "screenshot_inbox")
@@ -214,6 +220,7 @@ object NightbookBackup {
                                 .put("amount", row.amount)
                                 .put("type", row.type)
                                 .put("merchant", row.merchant)
+                                .put("itemTitle", row.itemTitle)
                                 .put("category", row.category)
                                 .put("channel", row.channel)
                                 .put("status", row.status)
@@ -300,6 +307,7 @@ object NightbookBackup {
                 amount = row.getDouble("amount"),
                 type = row.getString("type"),
                 merchant = row.getString("merchant"),
+                itemTitle = row.optString("itemTitle", ""),
                 category = row.getString("category"),
                 channel = row.getString("channel"),
                 status = row.getString("status"),

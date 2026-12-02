@@ -20,6 +20,16 @@ private val imageMetadata = Regex(
         """\.(?:png|jpe?g|webp|heic)\b|\b(?:EXIF|OCR)\b|识图原文|识别原文""",
     RegexOption.IGNORE_CASE,
 )
+private val casualNoise = Regex(
+    """^(?:[\p{P}\s]*(?:收到|好的?|嗯+|哈哈+|谢谢|OK|优惠券|促销广告)[\p{P}\s]*)+$""",
+    RegexOption.IGNORE_CASE,
+)
+private val promotion = Regex(
+    """优惠券|优惠活动|限时折扣|限时秒杀|满\s*\d+\s*(?:元)?\s*(?:减|返|送)|促销|抢购""",
+)
+private val actionableEvidence = Regex(
+    """会议|改期|截止|提交|交付|面试|预约|验证码|安全提醒|登录异常|支付成功|已付款|交易成功|扣款(?:成功|通知)|实付|退款(?:成功|到账)|已退款|订单(?:已支付|已发货)|派送|签收""",
+)
 
 private data class ReviewNotification(
     val row: NotifLogEntity,
@@ -42,8 +52,14 @@ internal fun selectReviewNotifications(rows: List<NotifLogEntity>): ReviewNotifi
         val title = row.title.compact()
         val content = row.content.compact()
         val rawText = "$title $content".trim()
-        if (rawText.length < 3) return@mapNotNull null
-        if (notificationNoise.containsMatchIn(rawText) &&
+        val highSignal = AiMessageFilter.protected(row)
+        val hasActionableEvidence = actionableEvidence.containsMatchIn(rawText)
+        if (rawText.length < 3 && !highSignal) return@mapNotNull null
+        if (casualNoise.matches(content.ifBlank { title }) && !AiMessageFilter.protected(row.copy(content = ""))) {
+            return@mapNotNull null
+        }
+        if (promotion.containsMatchIn(rawText) && !hasActionableEvidence) return@mapNotNull null
+        if (!hasActionableEvidence && notificationNoise.containsMatchIn(rawText) &&
             notificationNoise.replace(rawText, "").count(Char::isLetterOrDigit) < 24
         ) return@mapNotNull null
         val clippedTitle = title.take(MAX_NOTIF_TITLE_CHARS)
@@ -58,7 +74,7 @@ internal fun selectReviewNotifications(rows: List<NotifLogEntity>): ReviewNotifi
         ReviewNotification(
             row = row.copy(title = clippedTitle, content = clippedContent),
             dedupKey = "${row.appName}|${rawText.take(64)}",
-            highSignal = AiMessageFilter.protected(row),
+            highSignal = highSignal,
             truncated = wasTruncated,
         )
     }

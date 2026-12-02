@@ -13,6 +13,8 @@
     <string name="quick_expense">支出</string>
     <string name="quick_income">收入</string>
     <string name="quick_amount">金额（元）</string>
+    <string name="bill_item_title">物品 / 用途（选填）</string>
+    <string name="bill_item_placeholder">例如：冰拿铁、晚餐聚餐、地铁充值</string>
     <string name="quick_merchant">商户（选填）</string>
     <string name="quick_category">分类</string>
     <string name="quick_cancel">取消</string>
@@ -145,7 +147,7 @@
     <string name="settings_whitelist_save">保存白名单</string>
     <string name="settings_whitelist_saved">白名单已更新，共 %1$d 个应用。</string>
     <string name="settings_ai_title">模型服务</string>
-    <string name="settings_ai_hint">兼容 OpenAI 协议，密钥只留在本机。</string>
+    <string name="settings_ai_hint">兼容 OpenAI 协议，密钥经 Android Keystore 加密存储，绝不随备份导出。</string>
     <string name="settings_base_url">Base URL</string>
     <string name="settings_api_key">API Key</string>
     <string name="settings_save_ai">保存 AI 配置</string>
@@ -161,7 +163,7 @@
     <string name="settings_restday">休息日</string>
     <string name="settings_backup_title">本地数据备份</string>
     <string name="settings_backup_hint">通过系统文件选择器导出或恢复 JSON。</string>
-    <string name="settings_backup_scope">备份包含通知、账单、待办、复盘、聊天、月统计、双档案和总结进度。图片、截图队列、凭证和缓存保留在本机。</string>
+    <string name="settings_backup_scope">备份包含通知、账单、待办、复盘、聊天、月统计、双档案、总结进度以及角色人设/模型池/白名单配置。图片、截图队列、API Key 与缓存留在本机。</string>
     <string name="settings_export">一键导出 JSON</string>
     <string name="settings_restore">从 JSON 恢复</string>
     <string name="settings_backup_success">备份已导出。</string>

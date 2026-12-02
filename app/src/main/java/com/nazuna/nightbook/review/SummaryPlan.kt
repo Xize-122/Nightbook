@@ -53,7 +53,8 @@ data class SummaryPlan(
             }
             date = date.plusDays(1)
         }
-        return windows.sortedWith(compareBy({ it.end }, { it.kind == "DAILY" }, { it.start }))
+        return windows.distinctBy { it.coverage }
+            .sortedWith(compareBy({ it.end }, { it.kind == "DAILY" }, { it.start }))
     }
 
     fun next(now: Instant, zone: ZoneId): List<List<SummaryWindow>> {
@@ -76,3 +77,8 @@ data class SummaryWindow(
     val start: Instant,
     val end: Instant,
 )
+
+internal data class SummaryCoverage(val date: String, val daily: Boolean, val startMillis: Long, val endMillis: Long)
+
+internal val SummaryWindow.coverage: SummaryCoverage
+    get() = SummaryCoverage(reportDate.toString(), kind == "DAILY", start.toEpochMilli(), end.toEpochMilli())
