@@ -293,37 +293,14 @@ internal fun NazunaChatScreen(
         extractingId = message.id
         scope.launch {
             val result = runCatching {
-                LlmReviewClient.extractTodosFromChat(appContext, message.content)
+                val date = today.plusDays(1).toString()
+                explicitChatTasks(message.content).map { title ->
+                    TodoEntity(title = title, domain = "LIFE", status = "ACTIVE", date = date,
+                        priority = "MEDIUM", firstStepHint = "从聊天里拎出来的")
+                }
             }
             extractingId = null
-            result.onSuccess { extracted ->
-                val date = today.plusDays(1).toString()
-                val todos = buildList {
-                    extracted.workTodos.forEach {
-                        add(
-                            TodoEntity(
-                                title = it,
-                                domain = "WORK",
-                                status = "ACTIVE",
-                                date = date,
-                                priority = "MEDIUM",
-                                firstStepHint = "从聊天里拎出来的",
-                            ),
-                        )
-                    }
-                    extracted.lifeTodos.forEach {
-                        add(
-                            TodoEntity(
-                                title = it,
-                                domain = "LIFE",
-                                status = "ACTIVE",
-                                date = date,
-                                priority = "MEDIUM",
-                                firstStepHint = "从聊天里拎出来的",
-                            ),
-                        )
-                    }
-                }
+            result.onSuccess { todos ->
                 if (todos.isEmpty()) {
                     onNotify(context.getString(R.string.chat_extract_empty))
                 } else {
@@ -666,3 +643,12 @@ private fun formatChatDate(date: String): String = runCatching {
         DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.SIMPLIFIED_CHINESE),
     )
 }.getOrDefault(date)
+
+private val chatTaskCheckbox = Regex("""^\s*[-*+]\s*\[ ]\s*(.+)$""")
+
+private fun explicitChatTasks(content: String): List<String> = content.lineSequence()
+    .mapNotNull { chatTaskCheckbox.matchEntire(it)?.groupValues?.get(1)?.trim()?.take(120) }
+    .filter(String::isNotBlank)
+    .distinct()
+    .take(12)
+    .toList()

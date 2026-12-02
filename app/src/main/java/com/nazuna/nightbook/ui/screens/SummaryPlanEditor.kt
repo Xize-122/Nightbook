@@ -14,6 +14,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -34,7 +35,7 @@ internal fun SummaryPlanEditor(plan: SummaryPlan, last: Long, onSave: (SummaryPl
     var daily by rememberSaveable(plan) { mutableStateOf(plan.daily) }
     var fixed by rememberSaveable(plan) { mutableStateOf(plan.fixed.sorted().joinToString(" ")) }
     var interval by rememberSaveable(plan) { mutableStateOf(plan.intervalHours.toString()) }
-    var days by rememberSaveable(plan) { mutableStateOf(plan.days.fold(0) { mask, day -> mask or (1 shl day.ordinal) }) }
+    var days by rememberSaveable(plan) { mutableIntStateOf(plan.days.fold(0) { mask, day -> mask or (1 shl day.ordinal) }) }
     var from by rememberSaveable(plan) { mutableStateOf(plan.from.toString()) }
     var until by rememberSaveable(plan) { mutableStateOf(plan.until.toString()) }
     var dailyAt by rememberSaveable(plan) { mutableStateOf(if (plan.dailyAt == LocalTime.MIDNIGHT) "24:00" else plan.dailyAt.toString()) }

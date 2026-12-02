@@ -29,6 +29,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
@@ -103,10 +104,18 @@ internal fun PhasedReviewEntity.toTrace(): ReviewTrace {
 
 @Composable
 internal fun BillFilter(label: String, options: List<String>, selected: String, onSelect: (String) -> Unit) {
-    Text(label, color = NightInk.muted)
-    Row(Modifier.horizontalScroll(rememberScrollState())) {
-        FilterChip(selected.isEmpty(), { onSelect("") }, { Text("全部") })
-        options.forEach { option -> FilterChip(selected == option, { onSelect(option) }, { Text(option) }) }
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(label, color = NightInk.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        FilterChip(selected.isEmpty(), { onSelect("") }, { Text("全部", maxLines = 1, overflow = TextOverflow.Ellipsis) })
+        options.forEach { option ->
+            FilterChip(selected == option, { onSelect(option) }, {
+                Text(option.take(24), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            })
+        }
     }
 }
 

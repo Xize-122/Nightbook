@@ -4,7 +4,6 @@ import com.nazuna.nightbook.data.Ledger
 import com.nazuna.nightbook.data.paymentReferenceKey
 import com.nazuna.nightbook.data.NotifLogEntity
 import com.nazuna.nightbook.data.TransactionEntity
-import com.nazuna.nightbook.review.AiMessageFilter
 import com.nazuna.nightbook.review.SummaryPlan
 import com.nazuna.nightbook.review.isDeepSeekEndpoint
 import com.nazuna.nightbook.review.modelServiceUrl
@@ -14,7 +13,6 @@ import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
-import com.nazuna.nightbook.review.parseNotificationAssessments
 import com.nazuna.nightbook.review.resolveReviewTodoDate
 import org.json.JSONArray
 import org.json.JSONObject
@@ -100,36 +98,6 @@ class Version040Test {
         assertEquals(1000L, totals.income)
         assertEquals(34L, Ledger.share(100, 3))
         assertEquals(267L, Ledger.cents(2.665))
-    }
-
-    @Test fun highConfidenceOnlyAndMalformedOrContradictoryRowsStayAvailable() {
-        fun row(id: Int, tags: JSONArray = JSONArray()) = JSONObject().put("id", id)
-            .put("category", "AD").put("confidence", 0.97).put("delete", true).put("reason", "广告")
-            .put("facts", tags).put("actions", JSONArray())
-        val response = JSONObject().put("assessments", JSONArray()
-            .put(row(1))
-            .put(row(2, JSONArray().put("周五交付")))
-            .put(row(3).put("confidence", 1.7))
-            .put(row(4)).put(row(4).put("delete", false))
-            .put(row(5).put("confidence", 0.4))
-            .put(row(6).put("id", "6"))
-            .put(row(99)))
-        val results = parseNotificationAssessments(response, (1L..7L).toSet())
-        assertEquals(setOf(1L, 5L), results.keys)
-        assertTrue(results.getValue(1).canExclude)
-        assertFalse(results.getValue(5).canExclude)
-    }
-
-    @Test fun protectsLateTaskCueAndAcknowledgementsAcrossSyntheticBacklog() {
-        val logs = (1..100).map { i -> notification(i.toLong(), "哈哈，真有意思 $i") } + listOf(
-            notification(101, "随便聊聊".repeat(1000) + "请在明天 14:00 前发送合同"),
-            notification(102, "群友：好的"),
-            notification(103, "项目交付改期到周五"),
-            notification(104, "合同交付再改期到下周一"),
-        )
-        val important = logs.filter { it.id > 100 }
-        assertEquals(0, important.count { !AiMessageFilter.protected(it) })
-        assertEquals(100, logs.count { !AiMessageFilter.protected(it) })
     }
 
     @Test fun onlyOfficialEndpointCanUseBalanceAndRequestsStayOnConfiguredPath() {

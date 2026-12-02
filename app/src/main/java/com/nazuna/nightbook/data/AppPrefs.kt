@@ -278,23 +278,6 @@ class AppPrefs(context: Context) {
         get() = store.getLong(KEY_LISTENER_DISCONNECTED, 0L)
         set(value) = store.edit().putLong(KEY_LISTENER_DISCONNECTED, value).apply()
 
-    /** Optional AI pre-filter for notification logs; defaults on for new and upgraded installs. */
-    var aiMessageFilterEnabled: Boolean
-        get() = store.getBoolean(KEY_AI_FILTER_ENABLED, true)
-        set(value) = store.edit().putBoolean(KEY_AI_FILTER_ENABLED, value).apply()
-
-    var lastMessageFilterAt: Long
-        get() = store.getLong(KEY_LAST_FILTER_AT, 0L)
-        set(value) = store.edit().putLong(KEY_LAST_FILTER_AT, value).apply()
-
-    var lastMessageFilterDeleted: Int
-        get() = store.getInt(KEY_LAST_FILTER_DELETED, 0)
-        set(value) = store.edit().putInt(KEY_LAST_FILTER_DELETED, value).apply()
-
-    var lastMessageFilterKept: Int
-        get() = store.getInt(KEY_LAST_FILTER_KEPT, 0)
-        set(value) = store.edit().putInt(KEY_LAST_FILTER_KEPT, value).apply()
-
     /** Local wall-clock trigger, stored as HH:mm. Invalid edits are ignored. */
     var reviewTime: String
         get() = store.getString(KEY_REVIEW_TIME, null)?.takeIf(CLOCK::matches) ?: DEFAULT_REVIEW_TIME
@@ -719,10 +702,6 @@ class AppPrefs(context: Context) {
         const val KEY_LISTENER_CREATED = "listenerServiceCreatedAt"
         const val KEY_LISTENER_CONNECTED = "listenerConnectedAt"
         const val KEY_LISTENER_DISCONNECTED = "listenerDisconnectedAt"
-        const val KEY_AI_FILTER_ENABLED = "aiMessageFilterEnabled"
-        const val KEY_LAST_FILTER_AT = "lastMessageFilterAt"
-        const val KEY_LAST_FILTER_DELETED = "lastMessageFilterDeleted"
-        const val KEY_LAST_FILTER_KEPT = "lastMessageFilterKept"
         const val KEY_BILLING_MONTH = "billingMonth"
         const val KEY_MONTH_START_BALANCE = "monthStartBalance"
         const val KEY_LAST_KNOWN_BALANCE = "lastKnownBalance"

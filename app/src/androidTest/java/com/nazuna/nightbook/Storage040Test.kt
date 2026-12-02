@@ -7,8 +7,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.nazuna.nightbook.data.*
 import com.nazuna.nightbook.review.SummaryPlan
-import com.nazuna.nightbook.review.AiMessageFilter
-import com.nazuna.nightbook.review.NotificationAssessment
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import org.json.JSONObject
@@ -232,37 +230,6 @@ class Storage040Test {
         }
     }
 
-    @Test fun screeningBacklogWithSyntheticModelPreservesImportantEvidence() = runBlocking {
-        withDatabase { db ->
-            val dao = db.dao()
-            val now = 1_000_000L
-            repeat(100) { index -> dao.insertNotifLog(notification(100L + index).copy(content = "casual banter $index")) }
-            val local = dao.insertNotifLog(notification(50).copy(content = "闲聊".repeat(500) + "明天请提交合同"))
-            val acknowledgement = dao.insertNotifLog(notification(51).copy(content = "群友：好的"))
-            val first = dao.insertNotifLog(notification(999).copy(content = "bring the blue folder on Friday"))
-            val second = dao.insertNotifLog(notification(998).copy(content = "small talk ".repeat(100) + "bring the blue folder on Monday"))
-            val expected = mapOf(first to "Friday", second to "Monday")
-            val result = AiMessageFilter.evaluatePending(db, "synthetic-model", 8, 995, 1_000, now) { batch ->
-                batch.associate { part ->
-                    val action = expected[part.id / 1_000_000]?.takeIf { it in part.body }
-                    part.id to if (action == null) {
-                        NotificationAssessment("CASUAL", true, 0.99, "fixture", emptyList(), emptyList())
-                    } else NotificationAssessment("ACTION", false, 0.98, "fixture", listOf(action), listOf("bring folder"))
-                }
-            }
-            val important = listOf(local, acknowledgement, first, second)
-            val falseExclusions = important.count { dao.notifLog(it)?.excludedUntil != null }
-            val missingFacts = expected.count { (id, day) -> dao.notifLog(id)?.assessment?.contains(day) != true }
-            assertEquals(0, falseExclusions)
-            assertEquals(0, missingFacts)
-            assertEquals(100, result.deleted)
-            assertEquals(0, result.skipped)
-            assertTrue(result.modelCalls in 6..7)
-            android.util.Log.i("NightbookRegression", "fixture=104 important=4 false_exclusions=$falseExclusions " +
-                "expected_remote_facts=2 missed_facts=$missingFacts model_calls=${result.modelCalls}")
-        }
-    }
-
     @Test fun backupRoundTripLinksAndLegacyRestoreKeepOtherTables() = runBlocking {
         withDatabase { source ->
             withDatabase { restored ->
@@ -270,7 +237,7 @@ class Storage040Test {
                 prefs.summaryPlan = SummaryPlan(daily = false, intervalHours = 2)
                 prefs.saveModelConnection("https://example.test/v1", "synthetic-key-not-for-export")
                 val dao = source.dao()
-                val id = dao.saveBillWithTodo(bill("test-1"), task("收回垫款"))
+                val id = dao.saveBillWithTodo(bill("test-1").copy(itemTitle = "冰美式"), task("收回垫款"))
                 val parent = dao.todosForTransaction(id).single()
                 dao.saveTaskSteps(parent.id, listOf(task("发送回执"), task("发送回执")))
                 dao.setTodoStatus(dao.children(parent.id).single().id, "DONE", 200)
@@ -286,6 +253,7 @@ class Storage040Test {
                 PortableBackup.restore(restored, prefs, exported)
                 val copy = restored.dao()
                 assertEquals(3, copy.allTransactions().size)
+                assertEquals("冰美式", copy.transaction(id)?.itemTitle)
                 assertEquals(200L, requireNotNull(copy.children(parent.id).single().completedAt))
                 assertEquals(35.0, copy.settlements(splitId).single().amount, 0.0)
                 assertEquals("虚构聊天", copy.chatMessagesForDate(date).single().content)
@@ -294,12 +262,15 @@ class Storage040Test {
                 assertFalse(prefs.summaryPlan.daily)
                 val previousBackup = JSONObject(exported)
                 val tables = previousBackup.getJSONObject("tables")
-                for ((table, field) in listOf("todos" to "similarityNote", "phased_reviews" to "tableName")) {
+                for ((table, field) in listOf("todos" to "similarityNote", "phased_reviews" to "tableName",
+                    "transactions" to "itemTitle", "summary_windows" to "retryCount")) {
                     val rows = tables.getJSONArray(table)
                     for (index in 0 until rows.length()) rows.getJSONObject(index).remove(field)
                 }
                 PortableBackup.restore(restored, prefs, previousBackup.toString())
                 assertEquals(3, copy.allTransactions().size)
+                assertEquals("", copy.transaction(id)?.itemTitle)
+                assertEquals(0, copy.summaryWindow("FIXED/1")?.retryCount)
                 val invalid = JSONObject(exported)
                 invalid.getJSONObject("tables").getJSONArray("todos").getJSONObject(0).put("transactionId", 888)
                 assertTrue(runCatching { PortableBackup.restore(restored, prefs, invalid.toString()) }.isFailure)

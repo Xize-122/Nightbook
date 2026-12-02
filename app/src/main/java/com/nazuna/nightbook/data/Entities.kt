@@ -9,8 +9,7 @@ import org.json.JSONObject
 
 /**
  * A redacted notification event. [title] and [content] must already be desensitised before
- * insertion; the database never stores a full raw notification body. [aiScreened] marks logs
- * that have already been evaluated by the optional AI message filter.
+ * insertion; the database never stores a full raw notification body. Screening fields are retained for older backups.
  */
 @Entity(tableName = "notif_logs", indices = [Index(value = ["timestamp"]), Index(value = ["sourceKey"], unique = true)])
 data class NotifLogEntity(
@@ -43,7 +42,10 @@ data class TransactionEntity(
     val personalCents: Long? = null,
     val settlesId: Long? = null,
     val sourceKey: String? = null,
+    @ColumnInfo(defaultValue = "''") val itemTitle: String = "",
 )
+
+fun TransactionEntity.displayTitle(): String = itemTitle.ifBlank { note.ifBlank { merchant } }
 
 /** A single day's task. [date] is a local-date key in yyyy-MM-dd form. */
 @Entity(tableName = "todos", indices = [Index(value = ["date"]), Index(value = ["parentId"]), Index(value = ["transactionId"])])
@@ -140,6 +142,7 @@ data class SummaryWindowEntity(
     val endMillis: Long,
     val state: String,
     val reviewId: Long? = null,
+    @ColumnInfo(defaultValue = "0") val retryCount: Int = 0,
 )
 
 @Entity(tableName = "screenshot_inbox")
@@ -214,6 +217,7 @@ object NightbookBackup {
                                 .put("amount", row.amount)
                                 .put("type", row.type)
                                 .put("merchant", row.merchant)
+                                .put("itemTitle", row.itemTitle)
                                 .put("category", row.category)
                                 .put("channel", row.channel)
                                 .put("status", row.status)
@@ -296,6 +300,7 @@ object NightbookBackup {
         for (index in 0 until transactionArray.length()) {
             val row = transactionArray.obj(index)
             transactions += TransactionEntity(
+                itemTitle = row.optString("itemTitle", ""),
                 id = row.getLong("id"),
                 amount = row.getDouble("amount"),
                 type = row.getString("type"),

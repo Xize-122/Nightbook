@@ -47,8 +47,8 @@ data class SummaryPlan(
                 }
             }
             if (daily) {
-                val end = if (dailyAt == LocalTime.MIDNIGHT) nextMidnight else date.atTime(dailyAt).atZone(zone)
-                window("DAILY", date, midnight.toInstant(), end.toInstant(), dailyAt.toString())
+                val end = if (dailyAt == LocalTime.MIDNIGHT) nextMidnight.toInstant() else resolve(date.atTime(dailyAt), zone)
+                window("DAILY", date, midnight.toInstant(), end, dailyAt.toString())
                     ?.let(windows::add)
             }
             date = date.plusDays(1)

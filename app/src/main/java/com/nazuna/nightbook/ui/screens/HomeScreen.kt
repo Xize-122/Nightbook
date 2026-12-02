@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -68,6 +69,9 @@ import com.nazuna.nightbook.data.ReviewTodoMatcher
 import com.nazuna.nightbook.data.SmartBillParser
 import com.nazuna.nightbook.data.TodoEntity
 import com.nazuna.nightbook.data.TransactionEntity
+import com.nazuna.nightbook.data.displayTitle
+import com.nazuna.nightbook.ui.BillItemTitleField
+import com.nazuna.nightbook.ui.merchantItemTitleSuggestion
 import com.nazuna.nightbook.review.PhoneStats
 import com.nazuna.nightbook.review.PhoneStatsCollector
 import com.nazuna.nightbook.ui.BeerGold
@@ -544,15 +548,15 @@ private fun PendingTransactionCard(
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = transaction.merchant.ifBlank { stringResource(R.string.unknown_merchant) },
+                        text = transaction.displayTitle().ifBlank { stringResource(R.string.unknown_merchant) },
                         color = NightInk.text,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        text = "${transaction.channel} · ${formatDateTime(transaction.timestamp)}",
+                        text = "${transaction.merchant} · ${transaction.category} · ${transaction.channel}",
                         color = NightInk.muted,
                         style = MaterialTheme.typography.labelSmall,
                     )
@@ -784,6 +788,8 @@ internal fun TransactionEditorDialog(
     var amountText by rememberSaveable(existing?.id) {
         mutableStateOf(existing?.amount?.let(::editableAmount) ?: initialAmountText)
     }
+    var itemTitle by rememberSaveable(existing?.id) { mutableStateOf(existing?.itemTitle.orEmpty()) }
+    var itemTitleEdited by rememberSaveable(existing?.id) { mutableStateOf(false) }
     var billNote by rememberSaveable(existing?.id) { mutableStateOf(existing?.note.orEmpty()) }
     val formatter = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm")
         .withResolverStyle(java.time.format.ResolverStyle.STRICT)
@@ -801,6 +807,8 @@ internal fun TransactionEditorDialog(
     var merchant by rememberSaveable(existing?.id) {
         mutableStateOf(existing?.merchant ?: initialMerchant)
     }
+    val merchantSuggestion = merchantItemTitleSuggestion(dao, merchant, !itemTitleEdited && itemTitle.isBlank())
+    val effectiveItemTitle = itemTitle.ifBlank { merchantSuggestion }
     var type by rememberSaveable(existing?.id) {
         mutableStateOf(existing?.type ?: initialType.takeIf {
             it == NotificationParser.TYPE_EXPENSE || it == NotificationParser.TYPE_INCOME
@@ -845,6 +853,7 @@ internal fun TransactionEditorDialog(
         val parsed = SmartBillParser.parse(smartText)
         parsed.amount?.let { amountText = editableAmount(it) }
         type = parsed.type
+        if (parsed.itemTitle.isNotBlank() && !itemTitleEdited) itemTitle = parsed.itemTitle
         if (parsed.merchant.isNotBlank()) merchant = parsed.merchant.take(60)
         if (parsed.category in SmartBillParser.CATEGORIES) category = parsed.category
         appliedSmartText = smartText
@@ -871,6 +880,10 @@ internal fun TransactionEditorDialog(
                     )
                     Spacer(Modifier.height(12.dp))
                 }
+                BillItemTitleField(effectiveItemTitle, {
+                    itemTitle = it
+                    itemTitleEdited = true
+                }, dao, Modifier.focusRequester(focusRequester))
                 if (showSmartAssist && existing == null) {
                     OutlinedTextField(
                         value = smartText,
@@ -946,15 +959,13 @@ internal fun TransactionEditorDialog(
                     label = { Text(stringResource(R.string.quick_amount)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(focusRequester),
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = merchant,
                     onValueChange = { merchant = it.take(60) },
-                    label = { Text(stringResource(R.string.quick_merchant)) },
+                    label = { Text(stringResource(R.string.bill_optional_merchant)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -964,7 +975,7 @@ internal fun TransactionEditorDialog(
                 existing?.let { bill ->
                     if (bill.purpose != "PERSONAL") {
                         OutlinedTextField(personalText, { personalText = it }, label = { Text("个人承担金额") }, singleLine = true)
-                        var recovered by remember(bill.id) { mutableStateOf(0L) }
+                        var recovered by remember(bill.id) { mutableLongStateOf(0L) }
                         LaunchedEffect(bill.id) {
                             recovered = dao.settlements(bill.id).sumOf { Ledger.cents(it.amount) }
                         }
@@ -1064,6 +1075,7 @@ internal fun TransactionEditorDialog(
                                             merchant = merchantValue,
                                             category = category,
                                             channel = defaultChannel,
+                                            itemTitle = effectiveItemTitle.trim(),
                                             note = billNote.trim(),
                                             status = "CONFIRMED",
                                             timestamp = updatedTime ?: System.currentTimeMillis(),
@@ -1072,6 +1084,7 @@ internal fun TransactionEditorDialog(
                                 } else {
                                     dao.correctTransaction(
                                         existing.copy(
+                                            itemTitle = effectiveItemTitle.trim(),
                                             note = billNote.trim(),
                                             timestamp = if (existing.timestamp.let { java.time.Instant.ofEpochMilli(it).atZone(zone).format(formatter) } == billTime) existing.timestamp else updatedTime ?: existing.timestamp,
                                             personalCents = personalCents,

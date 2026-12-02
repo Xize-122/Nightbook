@@ -51,6 +51,7 @@ import com.nazuna.nightbook.data.Ledger
 import com.nazuna.nightbook.data.TodoEntity
 import com.nazuna.nightbook.ui.rememberLocalClock
 import com.nazuna.nightbook.data.TransactionEntity
+import com.nazuna.nightbook.data.displayTitle
 import com.nazuna.nightbook.ui.NightInk
 import com.nazuna.nightbook.ui.NightCard
 import com.nazuna.nightbook.ui.BeerGold
@@ -92,14 +93,16 @@ internal fun RecordsScreen(
             onInboxRequestHandled()
         }
     }
-    val month = YearMonth.from(today)
+    val currentMonth = YearMonth.from(today)
+    var monthOffset by rememberSaveable { mutableIntStateOf(0) }
+    val month = currentMonth.plusMonths(monthOffset.toLong())
     val monthStart = remember(month, zone) {
         month.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
     }
     val monthEnd = remember(month, zone) {
         month.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
     }
-    val transactions by remember(dao, month) {
+    val transactions by remember(dao, monthStart, monthEnd) {
         dao.observeTransactions(monthStart, monthEnd)
     }.collectAsState(initial = emptyList())
 
@@ -112,7 +115,7 @@ internal fun RecordsScreen(
     val pending by remember(dao) { dao.observePendingTransactions() }.collectAsState(initial = emptyList())
     val screenshots by remember(dao) { dao.observeScreenshots() }.collectAsState(initial = emptyList())
     var monthlyAggregate by remember(month, zone) { mutableStateOf<MonthlyStatsEntity?>(null) }
-    LaunchedEffect(dao, month) {
+    LaunchedEffect(dao, month, zone) {
         monthlyAggregate = withContext(Dispatchers.IO) {
             dao.monthlyStats(month.toString()) ?: run {
                 val first = month.atDay(1)
@@ -188,8 +191,13 @@ internal fun RecordsScreen(
                     }
                     items(pending, key = { "pending-${it.id}" }) { row ->
                         NightCard {
-                            Text("${row.merchant} · ${row.channel} · ¥${money(row.amount)}", color = NightInk.text)
-                            Row {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                BillDescription(row, Modifier.weight(1f))
+                                Text("¥${money(row.amount)}", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                                    color = NightInk.text)
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 TextButton(onClick = { editingBill = row }) { Text("核对") }
                                 TextButton(onClick = {
                                     scope.launch { runCatching { dao.setTransactionStatus(row.id, "CONFIRMED") }
@@ -203,17 +211,20 @@ internal fun RecordsScreen(
                         }
                     }
                 }
+                item(key = "records-month") {
+                    MonthOverview(
+                        month = month,
+                        transactions = transactions,
+                        canGoNext = month < currentMonth,
+                        onPrevious = { monthOffset-- },
+                        onNext = { monthOffset++ },
+                    )
+                }
                 item(key = "records-month-stats") {
                     MonthlyStatsCard(
                         month = month,
                         transactions = transactions,
                         aggregate = monthlyAggregate,
-                    )
-                }
-                item(key = "records-month") {
-                    MonthOverview(
-                        month = month,
-                        transactions = transactions,
                     )
                 }
                 val confirmed = transactions.filter { row ->
@@ -228,8 +239,16 @@ internal fun RecordsScreen(
                         BillFilter("类别", transactions.map { it.category }.distinct().sorted(), filterCategory) { filterCategory = it }
                         BillFilter("渠道", transactions.map { it.channel }.distinct().sorted(), filterChannel) { filterChannel = it }
                         val sum = Ledger.totals(confirmed)
-                        Text("筛选小计 · 实付 ¥${money(Ledger.yuan(sum.expense))} · 个人承担 ¥${money(Ledger.yuan(sum.personal))}", color = NightInk.text)
-                        Text("普通收入 ¥${money(Ledger.yuan(sum.income))} · 核销入账 ¥${money(Ledger.yuan(sum.recovered))}", color = NightInk.muted)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            ReviewMetric("筛选实付", "¥${money(Ledger.yuan(sum.expense))}", Modifier.weight(1f))
+                            ReviewMetric("个人承担", "¥${money(Ledger.yuan(sum.personal))}", Modifier.weight(1f))
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            ReviewMetric("普通收入", "¥${money(Ledger.yuan(sum.income))}", Modifier.weight(1f))
+                            ReviewMetric("核销入账", "¥${money(Ledger.yuan(sum.recovered))}", Modifier.weight(1f))
+                        }
                     }
                 }
                 item(key = "records-confirmed-title") {
@@ -272,7 +291,7 @@ internal fun RecordsScreen(
                 }
                 val events = buildList {
                     timelineTransactions.filter { it.status == "CONFIRMED" }.forEach { tx ->
-                        add(TimelineItem("bill-${tx.id}", tx.timestamp, "${tx.merchant} · ¥${money(tx.amount)}") { editingBill = tx })
+                        add(TimelineItem("bill-${tx.id}", tx.timestamp, "${tx.displayTitle()} · ¥${money(tx.amount)}") { editingBill = tx })
                     }
                     completedTodos.forEach { task ->
                         val time = task.completedAt ?: return@forEach
@@ -284,6 +303,7 @@ internal fun RecordsScreen(
                             "SAVED" -> ""
                             "EMPTY" -> " · 无新增来源"
                             "NO_CAPTURE" -> " · 无采集记录"
+                            "FAILED_STOPPED" -> " · 失败，已停止重试"
                             "EXPIRED" -> " · 输入已过期"
                             else -> " · 待重试"
                         }
@@ -337,10 +357,13 @@ private fun ReviewMetric(label: String, value: String, modifier: Modifier = Modi
             .clip(RoundedCornerShape(14.dp))
             .background(NightInk.midnight.copy(alpha = 0.42f))
             .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.Start,
     ) {
-        Text(label, color = NightInk.muted, style = MaterialTheme.typography.labelSmall)
+        Text(label, color = NightInk.muted, style = MaterialTheme.typography.labelSmall,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(3.dp))
-        Text(value, color = NightInk.text, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium))
+        Text(value, color = NightInk.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"))
     }
 }
 
@@ -359,9 +382,11 @@ private fun MonthlyStatsCard(
                     text = stringResource(R.string.records_monthly_stats),
                     color = NightInk.text,
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = stringResource(R.string.records_monthly_stats_hint, month.monthValue),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
                     color = NightInk.muted,
                     style = MaterialTheme.typography.labelSmall,
                 )
@@ -369,11 +394,12 @@ private fun MonthlyStatsCard(
             Text(
                 text = "¥" + money(liveExpense),
                 color = NightInk.rose,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Light),
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Light, fontFeatureSettings = "tnum"),
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
         Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             ReviewMetric(
                 label = stringResource(R.string.records_metric_late_days),
                 value = (aggregate?.lateNightDays ?: 0).toString(),
@@ -403,45 +429,60 @@ private fun MonthlyStatsCard(
 }
 
 @Composable
-private fun MonthOverview(month: YearMonth, transactions: List<TransactionEntity>) {
+private fun MonthOverview(
+    month: YearMonth,
+    transactions: List<TransactionEntity>,
+    canGoNext: Boolean,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+) {
     val confirmed = transactions.filter { it.status == "CONFIRMED" }
     val totals = Ledger.totals(confirmed)
-    val expense = Ledger.yuan(totals.expense)
-    val income = Ledger.yuan(totals.income)
     NightCard {
-        Text(
-            text = stringResource(
-                R.string.records_month_label,
-                month.year,
-                month.monthValue,
-            ),
-            color = NightInk.muted,
-            style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.8.sp),
-        )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onPrevious) { Text("‹", style = MaterialTheme.typography.headlineSmall) }
+            Text(
+                text = stringResource(R.string.records_month_label, month.year, month.monthValue),
+                color = NightInk.text,
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onNext, enabled = canGoNext) { Text("›", style = MaterialTheme.typography.headlineSmall) }
+        }
         Spacer(Modifier.height(8.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ReviewMetric("总支出", "¥${money(Ledger.yuan(totals.expense))}", Modifier.weight(1f))
+            ReviewMetric("净支出", "¥${money(Ledger.yuan(totals.expense - totals.recovered))}", Modifier.weight(1f))
+            ReviewMetric("已确认笔数", confirmed.size.toString(), Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun BillDescription(transaction: TransactionEntity, modifier: Modifier) {
+    Column(modifier) {
         Text(
-            text = stringResource(R.string.records_month_expense),
+            text = transaction.displayTitle().ifBlank { stringResource(R.string.unknown_merchant) },
+            color = NightInk.text,
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = "${transaction.merchant} · ${transaction.category} · ${transaction.channel}",
             color = NightInk.muted,
             style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
-        Text(
-            text = "¥" + money(expense),
-            color = NightInk.rose,
-            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Light),
-        )
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-            Text(
-                text = stringResource(R.string.records_month_income) + "  ¥" + money(income),
-                color = NightInk.healthy,
-                style = MaterialTheme.typography.bodySmall,
-            )
-            Text(
-                text = stringResource(R.string.records_confirmed_count, confirmed.size),
-                color = NightInk.muted,
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
     }
 }
 
@@ -460,32 +501,13 @@ private fun BillRow(transaction: TransactionEntity, onClick: () -> Unit) {
                     .background(accent, CircleShape),
             )
             Spacer(Modifier.width(11.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = transaction.merchant.ifBlank { stringResource(R.string.unknown_merchant) },
-                    color = NightInk.text,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    text = "${transaction.category} · " +
-                        Instant.ofEpochMilli(transaction.timestamp)
-                            .atZone(ZoneId.systemDefault())
-                            .format(DateTimeFormatter.ofPattern("HH:mm", Locale.SIMPLIFIED_CHINESE)) +
-                        " · ${transaction.channel}",
-                    color = NightInk.muted,
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            BillDescription(transaction, Modifier.weight(1f))
             Spacer(Modifier.width(8.dp))
             Text(
                 text = (if (income) "+" else "-") + "¥" + money(transaction.amount),
                 color = accent,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"),
             )
         }
     }
@@ -514,7 +536,7 @@ private fun ReviewDateSelector(
             .fillMaxWidth()
             .clip(RoundedCornerShape(22.dp))
             .background(NightInk.card.copy(alpha = 0.78f))
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TextButton(onClick = onPrevious) {
@@ -523,7 +545,9 @@ private fun ReviewDateSelector(
         Text(
             text = date.format(DateTimeFormatter.ofPattern("yyyy年M月d日 EEEE", Locale.SIMPLIFIED_CHINESE)),
             color = NightInk.text,
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )

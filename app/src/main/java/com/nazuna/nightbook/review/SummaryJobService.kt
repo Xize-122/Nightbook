@@ -7,6 +7,7 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.os.Build
+import android.os.PersistableBundle
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -25,7 +26,7 @@ class SummaryJobService : JobService() {
         running = scope.launch(Dispatchers.IO) {
             var reschedule = false
             try {
-                SummaryScheduler.runDue(applicationContext)
+                SummaryScheduler.runDue(applicationContext, params.extras.getLong(TRACE_ID).takeIf { it > 0 })
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -51,15 +52,18 @@ class SummaryJobService : JobService() {
     companion object {
         private const val ID = 7503
 
-        fun enqueue(context: Context): Boolean {
+        private const val TRACE_ID = "schedule_trace_id"
+
+        fun enqueue(context: Context, traceId: Long): Boolean {
             val scheduler = context.getSystemService(JobScheduler::class.java) ?: return false
             if (scheduler.getPendingJob(ID) != null) return true
             val service = ComponentName(context, SummaryJobService::class.java)
+            val extras = PersistableBundle().apply { putLong(TRACE_ID, traceId) }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 try {
                     val expedited = JobInfo.Builder(ID, service)
                         .setExpedited(true)
-                        .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                        .setExtras(extras)
                         .setBackoffCriteria(30_000L, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
                         .build()
                     if (scheduler.schedule(expedited) == JobScheduler.RESULT_SUCCESS) return true
@@ -68,7 +72,7 @@ class SummaryJobService : JobService() {
                 }
             }
             val job = JobInfo.Builder(ID, service)
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                .setExtras(extras)
                 .setMinimumLatency(1L)
                 .setOverrideDeadline(30_000L)
                 .build()

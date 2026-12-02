@@ -18,6 +18,7 @@ object SmartBillParser {
         val type: String,
         val merchant: String,
         val category: String,
+        val itemTitle: String = "",
     )
 
     fun parse(raw: String): ParsedBill {
@@ -30,7 +31,8 @@ object SmartBillParser {
         val amount = extractAmount(scrubbed)
         val merchant = extractMerchant(text)
         val category = classify("$merchant\n$text")
-        return ParsedBill(amount, type, merchant, category)
+        val itemTitle = if (amount == null) "" else extractItemTitle(text, merchant)
+        return ParsedBill(amount, type, merchant, category, itemTitle)
     }
 
     fun classify(source: String): String {
@@ -125,7 +127,7 @@ object SmartBillParser {
         val withoutAmounts = AMOUNT_TOKEN.replace(scrubbed, " ")
 
         BRACKET_MERCHANT.findAll(withoutAmounts).forEach { match ->
-            val candidate = cleanMerchant(match.groupValues[1])
+            val candidate = cleanBillText(match.groupValues[1])
             if (candidate != null) return candidate
         }
 
@@ -134,11 +136,24 @@ object SmartBillParser {
                 "(?:${Regex.escape(label)})\\s*[：:]?\\s*([^\\n，。；;,]{1,40})",
             )
             patterned.find(withoutAmounts)?.groupValues?.getOrNull(1)
-                ?.let(::cleanMerchant)
+                ?.let(::cleanBillText)
                 ?.let { return it }
         }
 
-        val stripped = withoutAmounts
+        return ""
+    }
+
+    private fun extractItemTitle(raw: String, merchant: String): String {
+        val text = AMOUNT_TOKEN.replace(scrubForAmounts(raw), " ")
+        val explicit = Regex("""(?:物品|商品|用途|付费方向)\s*[:：]\s*([^\n，。；;,]+)""")
+            .find(text)?.groupValues?.get(1)?.let(::cleanBillText)
+        if (explicit != null) return explicit
+        val withoutMerchant = if (merchant.isBlank()) text else {
+            var remaining = text.replace(merchant, "")
+            MERCHANT_LABELS.forEach { remaining = remaining.replace(it, "") }
+            remaining
+        }
+        val stripped = withoutMerchant
             .replace(REPEATED_WHITESPACE, " ")
             .replace(BRACKETS, " ")
             .replace(BANK_NAMES, " ")
@@ -148,12 +163,10 @@ object SmartBillParser {
             .replace(PUNCTUATION, " ")
             .replace(REPEATED_WHITESPACE, " ")
             .trim()
-        cleanMerchant(stripped)?.let { return it }
-
-        return "速记"
+        return cleanBillText(stripped).orEmpty()
     }
 
-    private fun cleanMerchant(source: String): String? {
+    private fun cleanBillText(source: String): String? {
         var value = source
             .replace(AMOUNT_TOKEN, " ")
             .replace(BRACKETS, " ")

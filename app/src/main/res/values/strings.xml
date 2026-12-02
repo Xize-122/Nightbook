@@ -13,7 +13,6 @@
     <string name="quick_expense">支出</string>
     <string name="quick_income">收入</string>
     <string name="quick_amount">金额（元）</string>
-    <string name="quick_merchant">商户（选填）</string>
     <string name="quick_category">分类</string>
     <string name="quick_cancel">取消</string>
     <string name="quick_save">记下</string>
@@ -86,9 +85,6 @@
     <string name="todo_delete">删除这张待办</string>
 
     <string name="records_month_label">%1$d年%2$d月</string>
-    <string name="records_month_expense">本月总支出</string>
-    <string name="records_month_income">本月收入</string>
-    <string name="records_confirmed_count">%1$d 笔已确认</string>
     <string name="records_confirmed_title">已确认账单</string>
     <string name="records_empty">这个月还没有已确认的账单。</string>
     <string name="records_review_success">复盘完成，已经写进今夜。</string>
@@ -203,11 +199,7 @@
     <string name="ai_thought_show">偷看七草荠的思考过程</string>
     <string name="ai_thought_hide">把她的思考收起来</string>
 
-    <string name="quick_subtitle">速记、精算，还是让七草荠替你看一眼</string>
-    <string name="quick_ai_calculate">✨ 让七草荠算</string>
-    <string name="quick_ai_busy">七草荠在算…</string>
-    <string name="quick_ai_need_text">先写一句或粘贴一段消费描述。</string>
-    <string name="quick_ai_failed">她没算明白，再试一次或手动填。</string>
+    <string name="quick_subtitle">输入物品或用途，也可以粘贴文字快速记账</string>
     <string name="quick_ai_tip">七草荠：%1$s</string>
     <string name="quick_note">备注（选填）</string>
     <string name="quick_suggest_todo">顺便生成待办：%1$s</string>
@@ -311,7 +303,7 @@
     <string name="settings_model_keep_one">至少保留一个模型。</string>
     <string name="settings_reload_config">重新载入配置</string>
     <string name="settings_billing_title">DeepSeek 余额与月预算</string>
-    <string name="settings_billing_hint">真实余额来自 DeepSeek 账户接口；本月花销按月初余额实时计算。</string>
+    <string name="settings_billing_hint">手动刷新读取 DeepSeek 账户余额，并按月初余额更新本月花销。</string>
     <string name="settings_balance_title">账户余额</string>
     <string name="settings_balance_amount">¥%1$s</string>
     <string name="settings_balance_unknown">尚未刷新，点右侧读取真实余额</string>
@@ -362,19 +354,7 @@
     <string name="settings_persona_kernel_hint">完整人设已随 v0.3.9.1 打进包内。闲聊保留人设；复盘只在第一句打招呼使用人设，正文改为固定机械格式。设置里的台词补充只叠加闲聊与招呼语气。</string>
 
 
-    <string name="settings_ai_filter_title">AI 消息筛选</string>
-    <string name="settings_ai_filter_hint">评估后排除高置信度闲聊、广告和垃圾信息。</string>
-    <string name="settings_ai_filter_body">模型评估前会脱敏标题和正文。高置信度的无关通知从总结中排除，48 小时内可在最近排除中恢复。交易、待办和总结历史继续保留。</string>
-    <string name="settings_ai_filter_toggle">自动筛选新通知</string>
-    <string name="settings_ai_filter_toggle_hint">延迟两分钟成批处理，复盘前也会补筛。</string>
-    <string name="settings_ai_filter_rule">排除要求每个片段均达到 0.85 置信度，本地规则优先保留会议、金额、安全和行动线索。</string>
-    <string name="settings_ai_filter_run">立即筛选</string>
-    <string name="settings_ai_filter_running">筛选中…</string>
-    <string name="settings_ai_filter_never">还没筛选过</string>
-    <string name="settings_ai_filter_last">上次：%1$s · 排除 %2$d / 保留 %3$d</string>
-    <string name="settings_ai_filter_enabled">AI 消息筛选已开启。</string>
-    <string name="settings_ai_filter_disabled">AI 消息筛选已关闭。</string>
-    <string name="settings_ai_filter_disabled_hint">先打开自动筛选开关。</string>
-    <string name="settings_ai_filter_failed">筛选失败：%1$s</string>
-    <string name="settings_ai_filter_done">评估 %1$d 条，排除 %2$d 条，保留 %3$d 条。</string>
+    <string name="bill_item_title">物品 / 付费方向</string>
+    <string name="bill_item_placeholder">如：冰美式、午饭、地铁通勤、水电费</string>
+    <string name="bill_optional_merchant">商户 / 收款方（选填）</string>
 </resources>

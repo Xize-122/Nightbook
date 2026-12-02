@@ -99,7 +99,6 @@ import com.nazuna.nightbook.data.TomorrowOverride
 import com.nazuna.nightbook.review.HolidayCalendar
 import com.nazuna.nightbook.review.LlmReviewClient
 import com.nazuna.nightbook.review.PhoneStatsCollector
-import com.nazuna.nightbook.review.AiMessageFilter
 import com.nazuna.nightbook.review.SummaryScheduler
 import com.nazuna.nightbook.service.NightNotificationListener
 import com.nazuna.nightbook.ui.BeerGold
@@ -243,8 +242,6 @@ internal fun SettingsScreen(
     var plan by remember { mutableStateOf(prefs.summaryPlan) }
     var screenshotMode by remember { mutableStateOf(prefs.screenshotMode) }
     var excludedVisible by rememberSaveable { mutableStateOf(false) }
-    var aiFilterEnabled by remember { mutableStateOf(prefs.aiMessageFilterEnabled) }
-    var aiFilterRunning by remember { mutableStateOf(false) }
     var manualModelId by rememberSaveable { mutableStateOf("") }
     var fetchingModels by remember { mutableStateOf(false) }
     var fetchedModels by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -432,6 +429,19 @@ internal fun SettingsScreen(
                     prefs.monthStartBalance = balance
                 }
                 prefs.lastKnownBalance = balance
+                val spent = (prefs.monthStartBalance - balance).coerceAtLeast(0.0)
+                val budget = prefs.monthlyBudgetYuan
+                val percent = when {
+                    budget > 0 && spent >= budget && !prefs.monthlyBudget100Alerted -> 100
+                    budget > 0 && spent >= budget * 0.8 && !prefs.monthlyBudget80Alerted -> 80
+                    else -> 0
+                }
+                if (percent > 0) {
+                    prefs.monthlyBudget80Alerted = true
+                    if (percent == 100) prefs.monthlyBudget100Alerted = true
+                    com.nazuna.nightbook.service.NazunaNotifier.refresh(appContext,
+                        com.nazuna.nightbook.service.NazunaStatus.BudgetWarning(percent, spent, budget))
+                }
                 displayBalance = balance
                 tokenInput = prefs.monthlyInputTokens
                 tokenOutput = prefs.monthlyOutputTokens
@@ -741,128 +751,10 @@ internal fun SettingsScreen(
             }
         }
 
-        item(key = "settings-ai-filter-heading") {
-            NightSectionHeader(
-                title = stringResource(R.string.settings_ai_filter_title),
-                subtitle = stringResource(R.string.settings_ai_filter_hint),
-            )
-        }
-        item(key = "settings-ai-filter") {
-            val filterTime = prefs.lastMessageFilterAt.takeIf { it > 0L }?.let {
-                Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault())
-                    .format(DateTimeFormatter.ofPattern("M月d日 HH:mm", Locale.SIMPLIFIED_CHINESE))
-            }
-            val lastFilterText = if (filterTime == null) {
-                stringResource(R.string.settings_ai_filter_never)
-            } else {
-                stringResource(
-                    R.string.settings_ai_filter_last,
-                    filterTime,
-                    prefs.lastMessageFilterDeleted,
-                    prefs.lastMessageFilterKept,
-                )
-            }
-            NightCard {
-                Text(
-                    text = stringResource(R.string.settings_ai_filter_body),
-                    color = NightInk.muted,
-                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
-                )
-                Spacer(Modifier.height(9.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.settings_ai_filter_toggle),
-                            color = NightInk.text,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        Text(
-                            text = stringResource(R.string.settings_ai_filter_toggle_hint),
-                            color = NightInk.muted,
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                    }
-                    Switch(
-                        checked = aiFilterEnabled,
-                        onCheckedChange = {
-                            aiFilterEnabled = it
-                            prefs.aiMessageFilterEnabled = it
-                            onNotify(
-                                context.getString(
-                                    if (it) R.string.settings_ai_filter_enabled
-                                    else R.string.settings_ai_filter_disabled,
-                                ),
-                            )
-                        },
-                    )
-                }
-                Spacer(Modifier.height(7.dp))
-                Text(
-                    text = stringResource(R.string.settings_ai_filter_rule),
-                    color = NightInk.warning,
-                    style = MaterialTheme.typography.labelSmall.copy(lineHeight = 17.sp),
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(
-                        enabled = aiFilterEnabled && !aiFilterRunning,
-                        onClick = {
-                            scope.launch {
-                                aiFilterRunning = true
-                                try {
-                                    val result = AiMessageFilter.screenPending(context, maxBatches = 4)
-                                    when {
-                                    result.disabled -> onNotify(
-                                        context.getString(R.string.settings_ai_filter_disabled_hint),
-                                    )
-                                    result.error != null && result.evaluated == 0 -> onNotify(
-                                        context.getString(
-                                            R.string.settings_ai_filter_failed,
-                                            result.error.orEmpty(),
-                                        ),
-                                    )
-                                        else -> onNotify(
-                                            context.getString(
-                                                R.string.settings_ai_filter_done,
-                                                result.evaluated,
-                                                result.deleted,
-                                                result.kept,
-                                            ),
-                                        )
-                                    }
-                                } finally {
-                                    aiFilterRunning = false
-                                }
-                            }
-                        },
-                        contentPadding = PaddingValues(horizontal = 4.dp),
-                    ) {
-                        Text(
-                            text = if (aiFilterRunning) {
-                                stringResource(R.string.settings_ai_filter_running)
-                            } else {
-                                stringResource(R.string.settings_ai_filter_run)
-                            },
-                            color = if (aiFilterEnabled) NightInk.work else NightInk.muted,
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = lastFilterText,
-                        color = NightInk.muted,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
-            }
-        }
     }
 
     fun LazyListScope.modelSettings() {
+        item(key = "settings-ai-usage") { TodayApiUsageCard() }
         item(key = "settings-ai-heading") {
             NightSectionHeader(
                 title = stringResource(R.string.settings_ai_title),
@@ -1181,6 +1073,7 @@ internal fun SettingsScreen(
     }
 
     fun LazyListScope.reviewSettings() {
+        item(key = "settings-schedule-trace") { ScheduleTraceCard() }
         item(key = "settings-schedule-health") {
             ScheduleHealthSettings(permissionsChanged = permissionRefreshTick, onNotify = onNotify)
         }
@@ -1483,7 +1376,7 @@ internal fun SettingsScreen(
     fun LazyListScope.dataSettings() {
         item(key = "settings-version") {
             val version = remember(context) {
-                context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.4.5"
+                context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.4.6"
             }
             val databaseStatus by produceState("正在检查数据库…", database) {
                 value = try {

@@ -51,14 +51,8 @@ abstract class NightbookDao {
     @Query("DELETE FROM notif_logs WHERE timestamp >= :start AND timestamp < :endExclusive")
     abstract suspend fun deleteNotifLogsInRange(start: Long, endExclusive: Long): Int
 
-    @Query("DELETE FROM notif_logs WHERE excludedUntil <= :now OR (excludedUntil IS NULL AND timestamp < :cutoffExclusive AND (retryAt IS NULL OR aiScreened = 1))")
+    @Query("DELETE FROM notif_logs WHERE excludedUntil <= :now OR (excludedUntil IS NULL AND timestamp < :cutoffExclusive)")
     abstract suspend fun deleteExpiredNotifLogs(cutoffExclusive: Long, now: Long): Int
-
-    @Query(
-        "SELECT * FROM notif_logs WHERE aiScreened = 0 AND (retryAt IS NULL OR retryAt <= :now) " +
-            "ORDER BY CASE WHEN timestamp >= :start AND timestamp < :end THEN 0 ELSE 1 END, timestamp ASC, id ASC LIMIT :limit",
-    )
-    abstract suspend fun unscreenedNotifLogs(limit: Int, now: Long, start: Long, end: Long): List<NotifLogEntity>
 
     @Query("SELECT * FROM notif_logs WHERE excludedUntil > :now ORDER BY excludedUntil DESC")
     abstract suspend fun excludedNotifLogs(now: Long): List<NotifLogEntity>
@@ -69,15 +63,6 @@ abstract class NightbookDao {
     @Query("SELECT * FROM notif_logs WHERE id = :id")
     abstract suspend fun notifLog(id: Long): NotifLogEntity?
 
-    @Query("SELECT COUNT(*) FROM notif_logs WHERE aiScreened = 0")
-    abstract suspend fun countUnscreenedNotifLogs(): Int
-
-    @Query("UPDATE notif_logs SET aiScreened = 1 WHERE id IN (:ids)")
-    abstract suspend fun markNotifLogsScreened(ids: List<Long>): Int
-
-    @Query("DELETE FROM notif_logs WHERE id IN (:ids)")
-    abstract suspend fun deleteNotifLogsByIds(ids: List<Long>): Int
-
     /** Keep the notification log intentionally tiny: anything older than seven days is discarded. */
     suspend fun cleanupOldNotifLogs(now: Long = System.currentTimeMillis()): Int =
         deleteExpiredNotifLogs(now - SEVEN_DAYS_MILLIS, now)
@@ -86,6 +71,30 @@ abstract class NightbookDao {
 
     @Insert
     abstract suspend fun insertTransaction(row: TransactionEntity): Long
+
+    @Query(
+        """
+        SELECT TRIM(itemTitle) AS title FROM (
+            SELECT itemTitle, timestamp FROM transactions
+            WHERE status = 'CONFIRMED' AND TRIM(itemTitle) != ''
+            ORDER BY timestamp DESC, id DESC LIMIT 200
+        )
+        GROUP BY TRIM(itemTitle)
+        ORDER BY COUNT(*) DESC, MAX(timestamp) DESC, title
+        LIMIT :limit
+        """,
+    )
+    abstract suspend fun recentFrequentItemTitles(limit: Int = 8): List<String>
+
+    @Query(
+        """
+        SELECT TRIM(itemTitle) FROM transactions
+        WHERE status = 'CONFIRMED' AND TRIM(itemTitle) != ''
+            AND TRIM(merchant) = TRIM(:merchant) COLLATE NOCASE
+        ORDER BY timestamp DESC, id DESC LIMIT 1
+        """,
+    )
+    abstract suspend fun latestItemTitleForMerchant(merchant: String): String?
 
     @Query("SELECT * FROM transactions WHERE sourceKey = :key")
     abstract fun observeReceipt(key: String): Flow<TransactionEntity?>
@@ -141,7 +150,11 @@ abstract class NightbookDao {
         val id = if (mergeId == null) insertTransaction(row) else {
             val found = requireNotNull(transaction(mergeId))
             require(found.status != "IGNORED" || found.sourceKey == row.sourceKey)
-            correctTransaction(row.copy(id = mergeId, sourceKey = found.sourceKey ?: row.sourceKey))
+            correctTransaction(row.copy(
+                id = mergeId,
+                sourceKey = found.sourceKey ?: row.sourceKey,
+                itemTitle = row.itemTitle.ifBlank { found.itemTitle },
+            ))
             mergeId
         }
         if (todo != null) insertTodo(todo.copy(transactionId = id))
@@ -378,7 +391,7 @@ abstract class NightbookDao {
 
     @Query(
         "SELECT * FROM summary_windows WHERE endMillis <= :until " +
-            "AND (endMillis > :cursor OR state IN ('PENDING', 'RETRY'))",
+            "AND (endMillis > :cursor OR state IN ('PENDING', 'RETRY', 'RUNNING'))",
     )
     internal abstract suspend fun summaryWindowsForScheduling(cursor: Long, until: Long): List<SummaryWindowEntity>
 
@@ -403,7 +416,7 @@ abstract class NightbookDao {
         review: PhasedReviewEntity?,
         todos: List<TodoEntity> = emptyList(),
     ) {
-        if (summaryWindow(window.id)?.state in setOf("SAVED", "EMPTY", "EXPIRED", "NO_CAPTURE")) return
+        if (summaryWindow(window.id)?.state in setOf("SAVED", "EMPTY", "EXPIRED", "NO_CAPTURE", "FAILED_STOPPED")) return
         val reviewId = review?.let { insertPhasedReview(it) }
         saveReviewTodos(todos)
         saveSummaryWindow(window.copy(reviewId = reviewId))

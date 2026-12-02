@@ -5,11 +5,14 @@ import android.content.Context
 import android.content.Intent
 import android.os.IBinder
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.nazuna.nightbook.MainActivity
 import com.nazuna.nightbook.data.AppPrefs
 import com.nazuna.nightbook.data.NightbookDatabase
 import com.nazuna.nightbook.data.ScreenshotEntity
 import com.nazuna.nightbook.review.SummaryScheduler
+import com.nazuna.nightbook.review.SummaryAlarmReceiver
+import com.nazuna.nightbook.review.ScheduleTraceLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -63,15 +66,19 @@ class NightWatchService : Service() {
                     serviceScope.launch { NightbookDatabase.get(applicationContext).dao().setScreenshotState(uri, "IGNORED") }
                 }
             }
-            ACTION_AUTO_SUMMARY -> serviceScope.launch {
-                try {
-                    SummaryScheduler.runDue(applicationContext)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (failure: Exception) {
-                    Log.w(TAG, "Unable to run summaries", failure)
-                    SummaryScheduler.scheduleNext(applicationContext, startFailed = true)
-                }
+            ACTION_RUN_DUE_SUMMARIES -> {
+                val traceId = intent.getLongExtra(EXTRA_TRACE_ID, 0).takeIf { it > 0 }
+                serviceScope.launch {
+                    try {
+                        SummaryScheduler.runDue(applicationContext, traceId)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        Log.w(TAG, "Unable to run summaries", failure)
+                        ScheduleTraceLog(applicationContext).outcome(traceId, "RUN_FAILED")
+                        SummaryScheduler.scheduleNext(applicationContext, startFailed = true, traceId = traceId)
+                    }
+                }.invokeOnCompletion { SummaryAlarmReceiver.releaseWakeLock(traceId) }
             }
         }
         return START_STICKY
@@ -88,16 +95,18 @@ class NightWatchService : Service() {
     companion object {
         private const val TAG = "NightWatchService"
         const val ACTION_IGNORE_SCREENSHOT = "com.nazuna.nightbook.action.IGNORE_SCREENSHOT"
-        const val ACTION_AUTO_SUMMARY = "com.nazuna.nightbook.action.AUTO_SUMMARY"
+        const val ACTION_RUN_DUE_SUMMARIES = "com.nazuna.nightbook.action.RUN_DUE_SUMMARIES"
+        private const val EXTRA_TRACE_ID = "schedule_trace_id"
 
         fun start(context: Context) {
             context.startForegroundService(Intent(context, NightWatchService::class.java))
         }
 
-        fun startAutoSummary(context: Context) {
+        fun startAutoSummary(context: Context, traceId: Long? = null) {
             val intent = Intent(context, NightWatchService::class.java)
-                .setAction(ACTION_AUTO_SUMMARY)
-            context.startForegroundService(intent)
+                .setAction(ACTION_RUN_DUE_SUMMARIES)
+                .putExtra(EXTRA_TRACE_ID, traceId ?: 0L)
+            ContextCompat.startForegroundService(context, intent)
         }
     }
 }

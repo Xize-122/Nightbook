@@ -48,7 +48,7 @@ internal fun BillImageDialog(
                         "FAILED" -> "失败"
                         else -> "待核实"
                     }
-                    TextButton(onClick = { onChoose(bill) }) { Text("${bill.merchant.ifBlank { "商户待补" }} · $amount · $status") }
+                    TextButton(onClick = { onChoose(bill) }) { Text("${bill.itemTitle.ifBlank { bill.merchant.ifBlank { "用途待补" } }} · $amount · $status") }
                 }
             }
         },

@@ -117,6 +117,8 @@ object PortableBackup {
     private fun valueForColumn(table: String, row: JSONObject, column: String): Any {
         if (row.has(column)) return row.get(column)
         return when {
+            table == "transactions" && column == "itemTitle" -> ""
+            table == "summary_windows" && column == "retryCount" -> 0L
             table == "todos" && column == "similarityNote" -> JSONObject.NULL
             table == "phased_reviews" && column == "tableName" -> JSONObject.NULL
             table == "phased_reviews" && column == "reviewMode" ->

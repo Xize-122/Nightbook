@@ -25,7 +25,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -60,7 +59,6 @@ import com.nazuna.nightbook.data.paymentReferenceKey
 import com.nazuna.nightbook.data.SmartBillParser
 import com.nazuna.nightbook.data.TodoEntity
 import com.nazuna.nightbook.data.TransactionEntity
-import com.nazuna.nightbook.review.LlmReviewClient
 import com.nazuna.nightbook.review.RecognizedBill
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -98,13 +96,15 @@ internal fun QuickBillDialog(
     var amountText by rememberSaveable {
         mutableStateOf(initialBill?.amount?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.2f", it) } ?: "")
     }
+    var itemTitle by rememberSaveable { mutableStateOf(initialBill?.itemTitle.orEmpty()) }
+    var itemTitleEdited by rememberSaveable { mutableStateOf(false) }
     var merchant by rememberSaveable { mutableStateOf(initialBill?.merchant.orEmpty()) }
     var type by rememberSaveable { mutableStateOf(initialBill?.type ?: "EXPENSE") }
     var category by rememberSaveable {
         mutableStateOf(initialBill?.category?.takeIf { it in SmartBillParser.CATEGORIES } ?: "其他")
     }
     var note by rememberSaveable { mutableStateOf(initialBill?.note.orEmpty()) }
-    var aiTip by rememberSaveable { mutableStateOf(initialBill?.nazunaTip.orEmpty()) }
+    val aiTip = initialBill?.nazunaTip.orEmpty()
     var suggestedTodo by rememberSaveable { mutableStateOf(initialBill?.suggestedAction) }
     var makeTodo by rememberSaveable { mutableStateOf(false) }
     var actionDate by rememberSaveable { mutableStateOf("") }
@@ -122,8 +122,6 @@ internal fun QuickBillDialog(
     val paymentKey = initialBill?.provider?.let { paymentReferenceKey(it, initialBill.paymentReference) }
     val receipt by remember(dao, paymentKey) { dao.observeReceipt(paymentKey.orEmpty()) }.collectAsState(initial = null)
     val zone = ZoneId.systemDefault()
-    var aiBusy by remember { mutableStateOf(false) }
-    var aiError by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     var saveFailed by remember { mutableStateOf(false) }
 
@@ -156,8 +154,9 @@ internal fun QuickBillDialog(
         (receipt == null || mergeId != null) &&
         (!makeTodo || (!suggestedTodo.isNullOrBlank() && (actionDate.isBlank() || todoDate != null)))
     val failureText = stringResource(R.string.common_operation_failed)
-    val aiFailed = stringResource(R.string.quick_ai_failed)
-    val aiBusyText = stringResource(R.string.quick_ai_busy)
+
+    val merchantSuggestion = merchantItemTitleSuggestion(dao, merchant, !itemTitleEdited && itemTitle.isBlank())
+    val effectiveItemTitle = itemTitle.ifBlank { merchantSuggestion }
 
     LaunchedEffect(smartText) {
         if (smartText.isBlank() || initialBill != null) return@LaunchedEffect
@@ -165,37 +164,10 @@ internal fun QuickBillDialog(
         val parsed = SmartBillParser.parse(smartText)
         if (parsed.amount != null) {
             amountText = String.format(Locale.US, "%.2f", parsed.amount)
+            if (parsed.itemTitle.isNotBlank() && !itemTitleEdited) itemTitle = parsed.itemTitle
             if (parsed.merchant.isNotBlank()) merchant = parsed.merchant
             type = parsed.type
             category = parsed.category
-        }
-    }
-
-    val runAiCalculation: () -> Unit = {
-        if (smartText.isBlank()) {
-            onNotify(context.getString(R.string.quick_ai_need_text))
-        } else if (!aiBusy) {
-            aiBusy = true
-            aiError = null
-            saveFailed = false
-            scope.launch {
-                val result = runCatching {
-                    LlmReviewClient.parseComplexBillWithAi(appContext, smartText)
-                }
-                aiBusy = false
-                result.onSuccess { bill ->
-                    amountText = String.format(Locale.US, "%.2f", bill.amount)
-                    merchant = bill.merchant
-                    type = bill.type
-                    category = bill.category
-                    note = bill.note
-                    aiTip = bill.nazunaTip
-                    suggestedTodo = bill.suggestedTodo
-                    makeTodo = bill.suggestedTodo != null
-                }.onFailure { error ->
-                    aiError = error.message?.takeIf { it.isNotBlank() } ?: aiFailed
-                }
-            }
         }
     }
 
@@ -233,56 +205,6 @@ internal fun QuickBillDialog(
                 }
 
                 Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = smartText,
-                    onValueChange = { smartText = it.take(1_200) },
-                    label = { Text(stringResource(R.string.smart_bill_label)) },
-                    placeholder = { Text(stringResource(R.string.smart_bill_placeholder)) },
-                    minLines = 1,
-                    maxLines = 3,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(
-                        onClick = {
-                            val clipboard = context.getSystemService(ClipboardManager::class.java)
-                            val pasted = clipboard?.primaryClip
-                                ?.takeIf { it.itemCount > 0 }
-                                ?.getItemAt(0)
-                                ?.coerceToText(context)
-                                ?.toString()
-                                ?.trim()
-                                .orEmpty()
-                            if (pasted.isNotBlank()) smartText = pasted.take(1_200)
-                        },
-                        contentPadding = PaddingValues(horizontal = 4.dp),
-                    ) {
-                        Text(stringResource(R.string.smart_bill_paste), color = NightInk.muted)
-                    }
-                    TextButton(
-                        onClick = runAiCalculation,
-                        enabled = !aiBusy,
-                        contentPadding = PaddingValues(horizontal = 6.dp),
-                    ) {
-                        Text(
-                            text = if (aiBusy) aiBusyText else stringResource(R.string.quick_ai_calculate),
-                            color = if (aiBusy) NightInk.muted else NightInk.rose,
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                        )
-                    }
-                    Spacer(modifier = Modifier.weight(1f))
-                    if (aiBusy) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.width(18.dp),
-                            strokeWidth = 2.dp,
-                            color = NightInk.rose,
-                        )
-                    }
-                }
-
                 if (initialHint.isNotBlank()) {
                     Text(
                         text = initialHint,
@@ -298,20 +220,47 @@ internal fun QuickBillDialog(
                         style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
                     )
                 }
-                aiError?.let { error ->
-                    Text(
-                        text = error,
-                        color = NightInk.warning,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .verticalScroll(rememberScrollState()),
                 ) {
                     Spacer(Modifier.height(10.dp))
+                    BillItemTitleField(effectiveItemTitle, {
+                        itemTitle = it
+                        itemTitleEdited = true
+                    }, dao)
+                    OutlinedTextField(
+                        value = smartText,
+                        onValueChange = { smartText = it.take(1_200) },
+                        label = { Text(stringResource(R.string.smart_bill_label)) },
+                        placeholder = { Text(stringResource(R.string.smart_bill_placeholder)) },
+                        minLines = 1,
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(
+                            onClick = {
+                                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                                val pasted = clipboard?.primaryClip
+                                    ?.takeIf { it.itemCount > 0 }
+                                    ?.getItemAt(0)
+                                    ?.coerceToText(context)
+                                    ?.toString()
+                                    ?.trim()
+                                    .orEmpty()
+                                if (pasted.isNotBlank()) smartText = pasted.take(1_200)
+                            },
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                        ) {
+                            Text(stringResource(R.string.smart_bill_paste), color = NightInk.muted)
+                        }
+                    }
+
                     OutlinedTextField(
                         value = amountText,
                         onValueChange = { amountText = it.take(20) },
@@ -324,7 +273,7 @@ internal fun QuickBillDialog(
                     OutlinedTextField(
                         value = merchant,
                         onValueChange = { merchant = it.take(60) },
-                        label = { Text(stringResource(R.string.quick_merchant)) },
+                        label = { Text(stringResource(R.string.bill_optional_merchant)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -474,6 +423,7 @@ internal fun QuickBillDialog(
                                             amount = Ledger.yuan(requireNotNull(total)), type = type,
                                             merchant = merchant.trim().ifBlank { "未知商户" }, category = category,
                                             channel = initialBill?.provider ?: sourceChannel, status = status, timestamp = pickedTime,
+                                            itemTitle = effectiveItemTitle.trim(),
                                             note = note.trim(), purpose = if (type == "EXPENSE") purpose else "PERSONAL",
                                             personalCents = personal, settlesId = settlesId.takeIf { type == "INCOME" },
                                             sourceKey = paymentKey ?: screenshotUri?.let { "screenshot:$it" } ?: draftKey,
