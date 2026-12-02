@@ -1392,7 +1392,7 @@ internal fun SettingsScreen(
         }
 
         item(key = "settings-persona-kernel") {
-            NightCard {
+            NightCard(accentStrip = NightInk.rose) {
                 Text(
                     text = stringResource(R.string.settings_persona_kernel_title),
                     color = NightInk.rose,
@@ -1624,7 +1624,7 @@ internal fun SettingsScreen(
         ScrollableTabRow(
             selectedTabIndex = page.ordinal,
             edgePadding = 12.dp,
-            containerColor = BgObsidian,
+            containerColor = BgObsidian.copy(alpha = 0.72f),
             contentColor = NazunaViolet,
         ) {
             SettingsPage.entries.forEach { tab ->

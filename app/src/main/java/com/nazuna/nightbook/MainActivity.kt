@@ -21,6 +21,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -68,12 +69,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -97,6 +101,7 @@ import com.nazuna.nightbook.ui.BeerGold
 import com.nazuna.nightbook.ui.BgObsidian
 import com.nazuna.nightbook.ui.BorderHairline
 import com.nazuna.nightbook.ui.ExpandableActionMenu
+import com.nazuna.nightbook.ui.MidnightSkyBackdrop
 import com.nazuna.nightbook.ui.NazunaViolet
 import com.nazuna.nightbook.ui.NeonRose
 import com.nazuna.nightbook.ui.NightBadge
@@ -104,10 +109,12 @@ import com.nazuna.nightbook.ui.SurfaceElevated
 import com.nazuna.nightbook.ui.SurfaceNight
 import com.nazuna.nightbook.ui.TextPrimary
 import com.nazuna.nightbook.ui.TextSecondary
+import com.nazuna.nightbook.ui.VendingCyan
 import com.nazuna.nightbook.ui.NightInk
 import com.nazuna.nightbook.ui.NightbookSlotImage
 import com.nazuna.nightbook.ui.NightbookTheme
 import com.nazuna.nightbook.ui.QuickBillDialog
+import com.nazuna.nightbook.ui.rememberLocalClock
 import com.nazuna.nightbook.ui.screens.HomeScreen
 import com.nazuna.nightbook.ui.screens.NazunaChatScreen
 import com.nazuna.nightbook.ui.screens.NotesScreen
@@ -524,10 +531,11 @@ class MainActivity : ComponentActivity() {
                 slot = ImageSlot.BACKGROUND,
                 prefs = prefs,
                 contentDescription = null,
-                modifier = Modifier.matchParentSize().alpha(0.23f),
+                modifier = Modifier.matchParentSize().alpha(0.30f),
                 contentScale = ContentScale.Crop,
                 revision = imageRevision,
             )
+            MidnightSkyBackdrop(Modifier.matchParentSize())
             Column(Modifier.fillMaxSize()) {
                 PageTitle(selected)
                 Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -619,20 +627,86 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun PageTitle(tab: MainTab) {
-        Row(
-            Modifier.fillMaxWidth().background(BgObsidian)
-                .statusBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        val clock = rememberLocalClock()
+        val hour = clock.hour
+        val accent = when (tab) {
+            MainTab.BILLS -> BeerGold
+            MainTab.CHAT -> NeonRose
+            MainTab.NOTES -> VendingCyan
+            else -> NazunaViolet
+        }
+        val subtitle = when (tab) {
+            MainTab.HOME -> "CALL OF THE NIGHT · 彻夜手帐"
+            MainTab.BILLS -> "VENDING MACHINE · 啤酒基金"
+            MainTab.NOTES -> "MIDNIGHT JOURNAL · 漫游记录"
+            MainTab.CHAT -> "ROOFTOP TALK · 屋顶对谈"
+            MainTab.SETTINGS -> "NIGHT COVENANT · 契约设定"
+        }
+        val nightLabel = when (hour) {
+            in 0..4 -> "☽ 深夜徘徊"
+            in 5..10 -> "✦ 晨光将至"
+            in 11..17 -> "◇ 白昼潜行"
+            else -> "☽ 霓虹已亮"
+        }
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            BgObsidian.copy(alpha = 0.92f),
+                            BgObsidian.copy(alpha = 0.65f),
+                        ),
+                    ),
+                )
+                .statusBarsPadding(),
         ) {
-            Text(
-                text = stringResource(tab.labelRes),
-                color = if (tab == MainTab.BILLS) BeerGold else TextPrimary,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = subtitle,
+                        color = accent.copy(alpha = 0.85f),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            letterSpacing = 1.4.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = stringResource(tab.labelRes),
+                        color = TextPrimary,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                if (tab == MainTab.CHAT) {
+                    NightBadge("双档案实时生效", accent = NeonRose)
+                } else {
+                    NightBadge(nightLabel, accent = accent)
+                }
+            }
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                accent.copy(alpha = 0.55f),
+                                BorderHairline.copy(alpha = 0.4f),
+                                Color.Transparent,
+                            ),
+                        ),
+                    ),
             )
-            if (tab == MainTab.CHAT) NightBadge("双档案已实时生效", accent = NeonRose)
         }
     }
 
@@ -648,39 +722,51 @@ class MainActivity : ComponentActivity() {
             enter = fadeIn() + slideInVertically(initialOffsetY = { -it / 2 }),
             exit = fadeOut() + slideOutVertically(targetOffsetY = { -it / 2 }),
         ) {
-            val shape = RoundedCornerShape(50)
+            val shape = RoundedCornerShape(22.dp)
             Surface(
-                color = NightInk.card.copy(alpha = 0.97f),
+                color = SurfaceElevated.copy(alpha = 0.96f),
                 shape = shape,
-                modifier = Modifier.border(1.dp, BorderHairline, shape),
+                shadowElevation = 12.dp,
+                modifier = Modifier.border(
+                    1.dp,
+                    Brush.horizontalGradient(
+                        listOf(NeonRose.copy(alpha = 0.72f), NazunaViolet.copy(alpha = 0.58f)),
+                    ),
+                    shape,
+                ),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(start = 8.dp, end = 14.dp, top = 7.dp, bottom = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(
+                    Image(
+                        painter = painterResource(R.drawable.avatar_nazuna),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(6.dp)
-                            .background(NightInk.rose, CircleShape),
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .border(1.dp, NeonRose.copy(alpha = 0.7f), CircleShape),
                     )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.brand_character),
-                        color = NightInk.rose,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.Medium,
-                            letterSpacing = 1.sp,
-                        ),
-                    )
-                    Spacer(Modifier.width(7.dp))
-                    Text(
-                        text = displayedText,
-                        color = NightInk.text,
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
+                    Spacer(Modifier.width(9.dp))
+                    Column(modifier = Modifier.weight(1f, fill = false)) {
+                        Text(
+                            text = stringResource(R.string.brand_character),
+                            color = NeonRose,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.8.sp,
+                            ),
+                        )
+                        Text(
+                            text = displayedText,
+                            color = NightInk.text,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
@@ -688,43 +774,93 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun BottomNav(selected: MainTab, onSelect: (MainTab) -> Unit) {
-        Surface(color = SurfaceNight, border = BorderStroke(1.dp, BorderHairline)) {
-            Row(
-                Modifier.fillMaxWidth().navigationBarsPadding().selectableGroup()
-                    .padding(horizontal = 6.dp, vertical = 5.dp),
+        val dockShape = RoundedCornerShape(26.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, BgObsidian.copy(alpha = 0.92f)),
+                    ),
+                )
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            Surface(
+                shape = dockShape,
+                color = SurfaceNight.copy(alpha = 0.94f),
+                shadowElevation = 14.dp,
+                border = BorderStroke(
+                    1.dp,
+                    Brush.horizontalGradient(
+                        listOf(
+                            NazunaViolet.copy(alpha = 0.45f),
+                            NeonRose.copy(alpha = 0.45f),
+                            VendingCyan.copy(alpha = 0.35f),
+                        ),
+                    ),
+                ),
             ) {
-                MainTab.entries.forEach { tab ->
-                    val active = tab == selected
-                    val accent = when (tab) {
-                        MainTab.BILLS -> BeerGold
-                        MainTab.CHAT -> NeonRose
-                        else -> NazunaViolet
-                    }
-                    Column(
-                        modifier = Modifier.weight(1f)
-                            .selectable(selected = active, role = Role.Tab, onClick = { onSelect(tab) })
-                            .padding(vertical = 3.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Box(
-                            Modifier.width(49.dp).height(27.dp).background(
-                                if (active) accent.copy(alpha = 0.15f) else Color.Transparent,
-                                RoundedCornerShape(50),
-                            ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(tab.icon, contentDescription = null, modifier = Modifier.size(19.dp),
-                                tint = if (active) accent else TextSecondary)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .selectableGroup()
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                ) {
+                    MainTab.entries.forEach { tab ->
+                        val active = tab == selected
+                        val accent = when (tab) {
+                            MainTab.BILLS -> BeerGold
+                            MainTab.CHAT -> NeonRose
+                            MainTab.NOTES -> VendingCyan
+                            else -> NazunaViolet
                         }
-                        Text(
-                            stringResource(tab.labelRes),
-                            color = if (active) accent else TextSecondary,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(18.dp))
+                                .selectable(selected = active, role = Role.Tab, onClick = { onSelect(tab) })
+                                .padding(vertical = 3.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            val pillShape = RoundedCornerShape(50)
+                            Box(
+                                modifier = Modifier
+                                    .width(48.dp)
+                                    .height(28.dp)
+                                    .clip(pillShape)
+                                    .background(
+                                        if (active) {
+                                            Brush.horizontalGradient(
+                                                listOf(accent.copy(alpha = 0.28f), accent.copy(alpha = 0.14f)),
+                                            )
+                                        } else {
+                                            Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
+                                        },
+                                    )
+                                    .then(
+                                        if (active) Modifier.border(0.8.dp, accent.copy(alpha = 0.6f), pillShape)
+                                        else Modifier,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    tab.icon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(19.dp),
+                                    tint = if (active) accent else TextSecondary,
+                                )
+                            }
+                            Text(
+                                stringResource(tab.labelRes),
+                                color = if (active) accent else TextSecondary,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }

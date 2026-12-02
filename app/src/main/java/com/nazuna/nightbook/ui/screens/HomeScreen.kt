@@ -3,14 +3,20 @@ package com.nazuna.nightbook.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -30,6 +37,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -46,9 +54,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -71,12 +82,17 @@ import com.nazuna.nightbook.data.TransactionEntity
 import com.nazuna.nightbook.review.PhoneStats
 import com.nazuna.nightbook.review.PhoneStatsCollector
 import com.nazuna.nightbook.ui.BeerGold
+import com.nazuna.nightbook.ui.BgNightDeep
+import com.nazuna.nightbook.ui.BgObsidian
+import com.nazuna.nightbook.ui.NazunaViolet
+import com.nazuna.nightbook.ui.NeonRose
 import com.nazuna.nightbook.ui.NightBadge
 import com.nazuna.nightbook.ui.NightInk
 import com.nazuna.nightbook.ui.NightCard
 import com.nazuna.nightbook.ui.NightSectionHeader
 import com.nazuna.nightbook.ui.NightbookSlotImage
 import com.nazuna.nightbook.ui.SurfaceElevated
+import com.nazuna.nightbook.ui.VendingCyan
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -202,35 +218,40 @@ internal fun HomeScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 MetricPill(
+                    kicker = "BEER FUND",
                     label = stringResource(R.string.home_spend_24h),
                     value = stringResource(R.string.home_money_format, money(expense24h)),
                     accent = BeerGold,
                     modifier = Modifier.weight(1f),
                 )
                 MetricPill(
+                    kicker = "SCREEN HUD",
                     label = stringResource(R.string.home_screen_today),
                     value = phoneStats?.let {
                         stringResource(R.string.home_minutes_format, it.todayScreenMinutes)
                     } ?: "…",
-                    accent = NightInk.work,
+                    accent = VendingCyan,
                     modifier = Modifier.weight(1f),
                 )
             }
         }
 
         item(key = "home-review-actions") {
-            NightCard(Modifier.fillMaxWidth()) {
+            NightCard(Modifier.fillMaxWidth(), accentStrip = NazunaViolet) {
                 NightSectionHeader(
                     title = "快捷复盘",
-                    trailing = { TextButton(onOpenReviewHistory) { Text("历史") } },
+                    kicker = "NIGHT REVIEW",
+                    accent = NazunaViolet,
+                    trailing = { TextButton(onOpenReviewHistory) { Text("历史 ›", color = VendingCyan) } },
                 )
+                Spacer(Modifier.height(10.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onOpenPhaseReview, modifier = Modifier.weight(1f)) { Text("阶段复盘") }
                     OutlinedButton(
                         onRunDailyReview,
                         enabled = !manualReviewRunning,
                         modifier = Modifier.weight(1f),
-                    ) { Text(if (manualReviewRunning) "复盘中" else "全天复盘") }
+                    ) { Text(if (manualReviewRunning) "复盘中…" else "全天复盘") }
                 }
             }
         }
@@ -460,30 +481,169 @@ private fun CharacterHero(
     bubbleText: String,
     onClick: () -> Unit,
 ) {
-    NightCard(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                Text(prefs.characterPersona.name, color = NightInk.rose, style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold)
+    val shape = RoundedCornerShape(24.dp)
+    val hasCustomAvatar = remember(prefs) { prefs.hasCustomImage(ImageSlot.AVATAR) }
+    val hour = LocalTime.now().hour
+    val moodLabel = when (hour) {
+        in 0..4 -> "☽ 深夜天台守夜中"
+        in 5..11 -> "✦ 刚睡醒的吸血鬼"
+        in 12..18 -> "◇ 躲在阴影里待机"
+        else -> "☽ 霓虹夜游时间"
+    }
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(214.dp)
+            .clip(shape)
+            .clickable(onClick = onClick),
+        shape = shape,
+        color = BgNightDeep.copy(alpha = 0.92f),
+        border = BorderStroke(
+            1.2.dp,
+            Brush.linearGradient(
+                listOf(
+                    NeonRose.copy(alpha = 0.72f),
+                    NazunaViolet.copy(alpha = 0.62f),
+                    VendingCyan.copy(alpha = 0.55f),
+                ),
+            ),
+        ),
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Anime nocturnal moonlight & neon aura backdrop
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        listOf(
+                            BgObsidian.copy(alpha = 0.94f),
+                            Color(0xFF1A1538).copy(alpha = 0.86f),
+                            Color(0xFF281642).copy(alpha = 0.78f),
+                        ),
+                    ),
+                )
+                // Glowing full moon behind Nazuna
+                val moonCenter = Offset(size.width * 0.78f, size.height * 0.42f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            NazunaViolet.copy(alpha = 0.44f),
+                            NeonRose.copy(alpha = 0.18f),
+                            Color.Transparent,
+                        ),
+                        center = moonCenter,
+                        radius = size.height * 0.72f,
+                    ),
+                    radius = size.height * 0.72f,
+                    center = moonCenter,
+                )
+                drawCircle(
+                    color = Color(0xFFEDE2FF).copy(alpha = 0.16f),
+                    radius = size.height * 0.30f,
+                    center = moonCenter,
+                )
+                // Starlight glints
+                listOf(
+                    Offset(size.width * 0.56f, size.height * 0.18f),
+                    Offset(size.width * 0.65f, size.height * 0.12f),
+                    Offset(size.width * 0.91f, size.height * 0.22f),
+                    Offset(size.width * 0.52f, size.height * 0.78f),
+                ).forEachIndexed { idx, pt ->
+                    drawCircle(
+                        color = if (idx % 2 == 0) VendingCyan.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.55f),
+                        radius = (if (idx == 0) 2.6f else 1.7f) * density,
+                        center = pt,
+                    )
+                }
+            }
+
+            // Standing official Nazuna visual (or custom avatar if user explicitly replaced it)
+            if (!hasCustomAvatar) {
+                Image(
+                    painter = painterResource(R.drawable.nazuna_stand),
+                    contentDescription = stringResource(R.string.avatar_description),
+                    contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopCenter,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .width(150.dp)
+                        .fillMaxHeight()
+                        .padding(top = 6.dp, end = 2.dp),
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 14.dp)
+                        .size(110.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .border(1.5.dp, NeonRose.copy(alpha = 0.7f), RoundedCornerShape(20.dp)),
+                ) {
+                    NightbookSlotImage(
+                        slot = ImageSlot.AVATAR,
+                        prefs = prefs,
+                        contentDescription = stringResource(R.string.avatar_description),
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                    )
+                }
+            }
+
+            // Left Visual-Novel dialogue overlay
+            Column(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .fillMaxWidth(if (hasCustomAvatar) 0.64f else 0.63f)
+                    .fillMaxHeight()
+                    .padding(start = 15.dp, top = 14.dp, bottom = 13.dp, end = 6.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    NightBadge(label = moodLabel, accent = VendingCyan)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .background(NeonRose, CircleShape),
+                        )
+                        Text(
+                            text = prefs.characterPersona.name,
+                            color = NightInk.text,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                // VN dialogue box
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(BgObsidian.copy(alpha = 0.72f))
+                        .border(0.8.dp, NeonRose.copy(alpha = 0.38f), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        text = bubbleText,
+                        color = NightInk.text,
+                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
                 Text(
-                    text = bubbleText,
-                    color = NightInk.text,
-                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
-                    maxLines = 4,
-                    overflow = TextOverflow.Ellipsis,
+                    text = "去天台聊两句 ›",
+                    color = NeonRose,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
                 )
             }
-            NightbookSlotImage(
-                slot = ImageSlot.AVATAR,
-                prefs = prefs,
-                contentDescription = stringResource(R.string.avatar_description),
-                modifier = Modifier.size(78.dp).clip(RoundedCornerShape(14.dp)),
-                contentScale = ContentScale.Crop,
-            )
         }
     }
 }
@@ -494,12 +654,35 @@ private fun MetricPill(
     value: String,
     accent: Color,
     modifier: Modifier = Modifier,
+    kicker: String = "",
 ) {
-    NightCard(modifier = modifier) {
-        Text(label, color = NightInk.muted, style = MaterialTheme.typography.labelMedium)
-        Spacer(Modifier.height(4.dp))
-        Text(value, color = accent, style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    NightCard(
+        modifier = modifier,
+        accentStrip = accent,
+        contentPadding = PaddingValues(horizontal = 13.dp, vertical = 12.dp),
+    ) {
+        if (kicker.isNotBlank()) {
+            Text(
+                text = kicker,
+                color = accent.copy(alpha = 0.85f),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 9.5.sp,
+                    letterSpacing = 1.2.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+            )
+            Spacer(Modifier.height(2.dp))
+        }
+        Text(label, color = NightInk.muted, style = MaterialTheme.typography.labelSmall)
+        Spacer(Modifier.height(5.dp))
+        Text(
+            value,
+            color = accent,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

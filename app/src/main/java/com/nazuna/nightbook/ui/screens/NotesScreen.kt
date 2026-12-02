@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -210,8 +211,9 @@ private fun ReviewHistory(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item(key = "review-actions", span = { GridItemSpan(maxLineSpan) }) {
-            NightCard(Modifier.fillMaxWidth()) {
-                NightSectionHeader("生成复盘")
+            NightCard(Modifier.fillMaxWidth(), accentStrip = NazunaViolet) {
+                NightSectionHeader("生成复盘", kicker = "MIDNIGHT JOURNAL", accent = NazunaViolet)
+                Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onOpenPhaseReview, modifier = Modifier.weight(1f)) { Text("阶段") }
                     OutlinedButton(
@@ -304,7 +306,11 @@ private fun ReviewHistory(
 private fun ReviewHistoryCard(
     entry: ReviewHistoryItem, zone: ZoneId, onOpen: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit,
 ) {
-    NightCard(Modifier.fillMaxWidth().clickable(onClick = onOpen), contentPadding = PaddingValues(12.dp)) {
+    NightCard(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen),
+        accentStrip = entry.mode.accent(),
+        contentPadding = PaddingValues(12.dp),
+    ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             NightBadge(entry.mode.label(), accent = entry.mode.accent())
             Text(entry.trace.displayTitle, color = TextPrimary, style = MaterialTheme.typography.titleSmall,

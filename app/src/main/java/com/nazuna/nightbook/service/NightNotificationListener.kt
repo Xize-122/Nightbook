@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
@@ -16,6 +17,7 @@ import com.nazuna.nightbook.review.AiMessageFilter
 import com.nazuna.nightbook.data.NotifLogEntity
 import com.nazuna.nightbook.data.NightbookDao
 import com.nazuna.nightbook.data.NightbookDatabase
+import com.nazuna.nightbook.data.TransactionDeduplicator
 import com.nazuna.nightbook.data.TransactionEntity
 import com.nazuna.nightbook.data.paymentReferenceKey
 import kotlinx.coroutines.CancellationException
@@ -141,24 +143,44 @@ class NightNotificationListener : NotificationListenerService() {
             val paymentId = Regex("(?:交易单号|交易号)[：: ]*([A-Za-z0-9_-]{12,64})")
                 .find(incoming.body)?.groupValues?.get(1)
             val paymentSource = payment?.let { paymentReferenceKey(it.channel, paymentId) } ?: source
+            val alreadySeenNotification = dao.notificationBySource(source) != null
+            if (alreadySeenNotification) return
+            val billAccepted = payment != null &&
+                dao.transactionBySource(paymentSource) == null &&
+                TransactionDeduplicator.shouldAccept(
+                    amount = payment.amount,
+                    channel = payment.channel,
+                    nowMillis = SystemClock.elapsedRealtime(),
+                )
+            val transaction = if (billAccepted) {
+                TransactionEntity(
+                    amount = payment!!.amount,
+                    type = payment.type,
+                    merchant = payment.merchant,
+                    category = payment.category,
+                    channel = payment.channel,
+                    status = "PENDING",
+                    timestamp = incoming.postedAt,
+                    sourceKey = paymentSource,
+                )
+            } else {
+                null
+            }
             val captured = dao.captureNotification(
                 NotifLogEntity(packageName = incoming.packageName, appName = appName, title = redactedTitle,
                     content = analysis.redactedContent, timestamp = incoming.postedAt, sourceKey = source),
-                payment?.let {
-                    TransactionEntity(amount = it.amount, type = it.type, merchant = it.merchant, category = it.category,
-                        channel = it.channel, status = "PENDING", timestamp = incoming.postedAt, sourceKey = paymentSource)
-                },
+                transaction,
             )
             if (!captured) return
             val counters = prefs.recordWatchedNotification()
             scheduleAiFilter()
-            if (payment == null) {
+            if (transaction == null) {
                 NazunaNotifier.refresh(applicationContext, NazunaStatus.Standby(counters.watched))
                 return
             }
             NazunaNotifier.refresh(
                 applicationContext,
-                NazunaStatus.BillCaptured(payment.amount, payment.merchant),
+                NazunaStatus.BillCaptured(transaction.amount, transaction.merchant),
             )
         } catch (cancelled: CancellationException) {
             throw cancelled

@@ -143,12 +143,14 @@ internal fun QuickBillDialog(
             (if (it.channel == initialBill?.provider) 1 else 0)
     }
     val total = amount?.let(Ledger::cents)
+    val customPersonal = personalAmount.trim().takeIf { it.isNotEmpty() }?.toDoubleOrNull()
+        ?.takeIf { total != null && it.isFinite() && it >= 0 && it <= Ledger.yuan(total) }
+        ?.let(Ledger::cents)
     val personal = total?.let { cents ->
         when {
             type != "EXPENSE" || purpose == "PERSONAL" -> null
-            purpose == "SPLIT" -> shares.toIntOrNull()?.takeIf { it in 2..999 }?.let { Ledger.share(cents, it) }
-            else -> personalAmount.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 && it <= Ledger.yuan(cents) }
-                ?.let(Ledger::cents)
+            purpose == "SPLIT" -> customPersonal ?: shares.toIntOrNull()?.takeIf { it in 2..999 }?.let { Ledger.share(cents, it) }
+            else -> customPersonal
         }
     }
     val canSave = total != null && total > 0 && !saving && (dateTime.isBlank() || timestamp != null) &&
@@ -190,6 +192,8 @@ internal fun QuickBillDialog(
                     category = bill.category
                     note = bill.note
                     aiTip = bill.nazunaTip
+                    purpose = if (bill.type == "EXPENSE") bill.purpose else "PERSONAL"
+                    personalAmount = bill.personalAmount?.let { String.format(Locale.US, "%.2f", it) }.orEmpty()
                     suggestedTodo = bill.suggestedTodo
                     makeTodo = bill.suggestedTodo != null
                 }.onFailure { error ->
@@ -414,9 +418,31 @@ internal fun QuickBillDialog(
                             }
                         }
                         if (purpose == "SPLIT") {
-                            OutlinedTextField(shares, { shares = it }, label = { Text("均摊人数（含自己）") }, singleLine = true)
+                            OutlinedTextField(
+                                value = shares,
+                                onValueChange = { shares = it; personalAmount = "" },
+                                label = { Text("均摊人数（含自己）") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedTextField(
+                                value = personalAmount,
+                                onValueChange = { personalAmount = it },
+                                label = { Text("或直接填个人承担金额（留空按人数均摊）") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         } else if (purpose != "PERSONAL") {
-                            OutlinedTextField(personalAmount, { personalAmount = it }, label = { Text("个人承担金额") }, singleLine = true)
+                            OutlinedTextField(
+                                value = personalAmount,
+                                onValueChange = { personalAmount = it },
+                                label = { Text("个人承担金额") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                         if (personal != null) {
                             Text("个人承担 ¥${Ledger.yuan(personal)} · 待收 ¥${Ledger.yuan(total - personal)}")

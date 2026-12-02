@@ -4,6 +4,8 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,6 +37,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -51,7 +54,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,11 +74,14 @@ import com.nazuna.nightbook.data.TodoEntity
 import com.nazuna.nightbook.review.ChatTurn
 import com.nazuna.nightbook.review.LlmReviewClient
 import com.nazuna.nightbook.ui.ModelSelectorBar
+import com.nazuna.nightbook.ui.NazunaViolet
+import com.nazuna.nightbook.ui.NeonRose
 import com.nazuna.nightbook.ui.NightInk
 import com.nazuna.nightbook.ui.NightCard
 import com.nazuna.nightbook.ui.NightSectionHeader
 import com.nazuna.nightbook.ui.ThoughtDisclosure
 import com.nazuna.nightbook.ui.SurfaceElevated
+import com.nazuna.nightbook.ui.VendingCyan
 import com.nazuna.nightbook.ui.rememberLocalClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -118,6 +127,7 @@ internal fun NazunaChatScreen(
     var historyDates by remember { mutableStateOf<List<String>>(emptyList()) }
     var extractingId by remember { mutableStateOf<Long?>(null) }
     val extractedIds = remember { mutableSetOf<Long>() }
+    var failedTurn by remember { mutableStateOf<FailedChatTurn?>(null) }
     val isToday = selectedDate == today.toString()
 
     suspend fun loadMessages(date: String) {
@@ -202,11 +212,63 @@ internal fun NazunaChatScreen(
         }
     }
 
+    fun requestAssistantReply(
+        requestDate: String,
+        historySnapshot: List<ChatTurn>,
+        displayText: String,
+        tableMd: String?,
+        imageData: String?,
+    ) {
+        sending = true
+        failedTurn = null
+        scope.launch {
+            val result = runCatching {
+                LlmReviewClient.chatWithNazuna(
+                    context = appContext,
+                    history = historySnapshot,
+                    userText = displayText,
+                    attachedTableMd = tableMd,
+                    attachedImageBase64 = imageData,
+                )
+            }
+            sending = false
+            result.onSuccess { reply ->
+                val assistant = ChatMessageEntity(
+                    date = requestDate,
+                    role = "assistant",
+                    content = reply.content,
+                    reasoningContent = reply.reasoningContent,
+                    attachmentLabel = "",
+                    timestamp = System.currentTimeMillis(),
+                )
+                val assistantId = runCatching {
+                    withContext(Dispatchers.IO) { dao.insertChatMessage(assistant) }
+                }.getOrNull()
+                if (selectedDate == requestDate) messages = messages + assistant.copy(id = assistantId ?: 0L)
+                if (assistantId == null) onNotify("回复尚未保存，点击回复下方的重试。")
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+                failedTurn = FailedChatTurn(
+                    date = requestDate,
+                    history = historySnapshot,
+                    userText = displayText,
+                    tableMd = tableMd,
+                    imageData = imageData,
+                )
+                onNotify(
+                    error.message?.takeIf { it.isNotBlank() }
+                        ?: context.getString(R.string.ai_request_failed),
+                )
+            }
+        }
+    }
+
     fun send() {
         if (!isToday || sending) return
         val imageFile = pendingImagePath?.let(::File)
         if (input.isBlank() && imageFile == null && pendingTableMd == null) return
         sending = true
+        failedTurn = null
         val requestDate = selectedDate
         val text = input.trim()
         val tableMd = pendingTableMd
@@ -254,37 +316,7 @@ internal fun NazunaChatScreen(
                 return@launch
             }
             if (selectedDate == requestDate) messages = messages + userRow.copy(id = userId)
-            val result = runCatching {
-                LlmReviewClient.chatWithNazuna(
-                    context = appContext,
-                    history = historySnapshot,
-                    userText = displayText,
-                    attachedTableMd = tableMd,
-                    attachedImageBase64 = imageData,
-                )
-            }
-            sending = false
-            result.onSuccess { reply ->
-                val assistant = ChatMessageEntity(
-                    date = requestDate,
-                    role = "assistant",
-                    content = reply.content,
-                    reasoningContent = reply.reasoningContent,
-                    attachmentLabel = "",
-                    timestamp = System.currentTimeMillis(),
-                )
-                val assistantId = runCatching {
-                    withContext(Dispatchers.IO) { dao.insertChatMessage(assistant) }
-                }.getOrNull()
-                if (selectedDate == requestDate) messages = messages + assistant.copy(id = assistantId ?: 0L)
-                if (assistantId == null) onNotify("回复尚未保存，点击回复下方的重试。")
-            }.onFailure { error ->
-                if (error is CancellationException) throw error
-                onNotify(
-                    error.message?.takeIf { it.isNotBlank() }
-                        ?: context.getString(R.string.ai_request_failed),
-                )
-            }
+            requestAssistantReply(requestDate, historySnapshot, displayText, tableMd, imageData)
         }
     }
 
@@ -327,14 +359,19 @@ internal fun NazunaChatScreen(
                 if (todos.isEmpty()) {
                     onNotify(context.getString(R.string.chat_extract_empty))
                 } else {
-                    val ok = withContext(Dispatchers.IO) {
-                        runCatching { dao.insertTodos(todos) }.isSuccess
+                    val addedCount = withContext(Dispatchers.IO) {
+                        runCatching { todos.count { dao.addConfirmedReviewTodo(it) } }.getOrNull()
                     }
-                    if (ok) {
-                        extractedIds += message.id
-                        onNotify(context.getString(R.string.chat_extract_success, todos.size))
-                    } else {
-                        onNotify(context.getString(R.string.common_operation_failed))
+                    when {
+                        addedCount == null -> onNotify(context.getString(R.string.common_operation_failed))
+                        addedCount == 0 -> {
+                            extractedIds += message.id
+                            onNotify("提取到的事项都已在待办清单里，没有重复添加。")
+                        }
+                        else -> {
+                            extractedIds += message.id
+                            onNotify(context.getString(R.string.chat_extract_success, addedCount))
+                        }
                     }
                 }
             }.onFailure { error ->
@@ -349,21 +386,43 @@ internal fun NazunaChatScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(NightInk.midnight.copy(alpha = 0.92f))
+            .background(NightInk.midnight.copy(alpha = 0.72f))
             .imePadding(),
     ) {
+        val persona = prefs.characterPersona
+        val headerPortrait = if (sending) R.drawable.nazuna_face_smug else R.drawable.avatar_nazuna
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) {
-            NightSectionHeader(
-                title = prefs.characterPersona.name,
-                subtitle = if (isToday) null else stringResource(R.string.chat_history_subtitle, formatChatDate(selectedDate)),
-                trailing = { TextButton(onClick = {
-                    scope.launch {
-                        historyDates = withContext(Dispatchers.IO) { dao.chatDates() }
-                        historyOpen = true
-                    }
-                }) { Text(stringResource(R.string.chat_history), color = NightInk.rose) } },
-            )
-            Spacer(Modifier.height(5.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Image(
+                    painter = painterResource(headerPortrait),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .border(1.5.dp, NeonRose.copy(alpha = 0.7f), CircleShape),
+                )
+                NightSectionHeader(
+                    title = persona.name,
+                    subtitle = if (isToday) (if (sending) "正在屋顶组织措辞…" else "天台在线 · 随时开聊")
+                    else stringResource(R.string.chat_history_subtitle, formatChatDate(selectedDate)),
+                    accent = NeonRose,
+                    modifier = Modifier.weight(1f),
+                    trailing = {
+                        TextButton(onClick = {
+                            scope.launch {
+                                historyDates = withContext(Dispatchers.IO) { dao.chatDates() }
+                                historyOpen = true
+                            }
+                        }) { Text(stringResource(R.string.chat_history), color = VendingCyan) }
+                    },
+                )
+            }
+            Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 key(visible) { ModelSelectorBar(prefs = prefs, modifier = Modifier.weight(1f)) }
                 if (!isToday) {
@@ -375,7 +434,7 @@ internal fun NazunaChatScreen(
                     }
                 }
             }
-            Spacer(Modifier.height(5.dp))
+            Spacer(Modifier.height(6.dp))
 
             if (loadingMessages) {
                 Box(
@@ -390,17 +449,32 @@ internal fun NazunaChatScreen(
                 LazyColumn(
                     modifier = Modifier.weight(1f),
                     state = listState,
-                    verticalArrangement = Arrangement.spacedBy(9.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(vertical = 4.dp),
                 ) {
                     if (messages.isEmpty()) {
                         item(key = "chat-greeting") {
-                            NightCard {
-                                Text(
-                                    text = stringResource(R.string.ai_chat_greeting),
-                                    color = NightInk.text,
-                                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
-                                )
+                            NightCard(accentStrip = NeonRose) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Image(
+                                        painter = painterResource(R.drawable.nazuna_face_blush),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(54.dp)
+                                            .clip(CircleShape)
+                                            .border(1.2.dp, NeonRose.copy(alpha = 0.65f), CircleShape),
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.ai_chat_greeting, persona.userAddress),
+                                        color = NightInk.text,
+                                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
                             }
                         }
                     }
@@ -417,6 +491,7 @@ internal fun NazunaChatScreen(
                         }
                         ChatBubble(
                             message = message,
+                            speakerName = persona.name,
                             extracting = extractingId == message.id,
                             extracted = message.id in extractedIds,
                             onExtractTodo = { extractTodos(message) },
@@ -424,12 +499,44 @@ internal fun NazunaChatScreen(
                     }
                     if (sending) {
                         item(key = "chat-sending") {
-                            Text(
-                                text = stringResource(R.string.ai_chat_thinking),
-                                color = NightInk.muted,
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(start = 8.dp),
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(start = 6.dp, top = 2.dp),
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 1.8.dp,
+                                    color = NeonRose,
+                                )
+                                Text(
+                                    text = stringResource(R.string.ai_chat_thinking),
+                                    color = NazunaViolet,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
+                        }
+                    }
+                    failedTurn?.takeIf { !sending && it.date == selectedDate }?.let { retry ->
+                        item(key = "chat-retry") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.Start,
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        requestAssistantReply(
+                                            retry.date,
+                                            retry.history,
+                                            retry.userText,
+                                            retry.tableMd,
+                                            retry.imageData,
+                                        )
+                                    },
+                                ) {
+                                    Text("上一条未接上话 · 点我重试发送", color = NeonRose)
+                                }
+                            }
                         }
                     }
                 }
@@ -598,37 +705,80 @@ internal fun NazunaChatScreen(
     }
 }
 
+private data class FailedChatTurn(
+    val date: String,
+    val history: List<ChatTurn>,
+    val userText: String,
+    val tableMd: String?,
+    val imageData: String?,
+)
+
 @Composable
 private fun ChatBubble(
     message: ChatMessageEntity,
+    speakerName: String,
     extracting: Boolean,
     extracted: Boolean,
     onExtractTodo: () -> Unit,
 ) {
     val fromUser = message.role == "user"
+    val bubbleShape = RoundedCornerShape(
+        topStart = 18.dp,
+        topEnd = 18.dp,
+        bottomStart = if (fromUser) 18.dp else 5.dp,
+        bottomEnd = if (fromUser) 5.dp else 18.dp,
+    )
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (fromUser) Arrangement.End else Arrangement.Start,
+        verticalAlignment = Alignment.Bottom,
     ) {
+        if (!fromUser) {
+            Image(
+                painter = painterResource(R.drawable.avatar_nazuna),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .padding(end = 7.dp, bottom = 2.dp)
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .border(1.dp, NazunaViolet.copy(alpha = 0.65f), CircleShape),
+            )
+        }
         Surface(
-            modifier = Modifier.widthIn(max = 330.dp),
-            shape = RoundedCornerShape(
-                topStart = 18.dp,
-                topEnd = 18.dp,
-                bottomStart = if (fromUser) 18.dp else 5.dp,
-                bottomEnd = if (fromUser) 5.dp else 18.dp,
-            ),
+            modifier = Modifier.widthIn(max = 310.dp),
+            shape = bubbleShape,
             color = if (fromUser) {
-                NightInk.rose.copy(alpha = 0.22f)
+                NeonRose.copy(alpha = 0.22f)
             } else {
-                NightInk.card.copy(alpha = 0.94f)
+                NightInk.card.copy(alpha = 0.92f)
             },
+            border = BorderStroke(
+                0.9.dp,
+                if (fromUser) {
+                    Brush.horizontalGradient(listOf(NeonRose.copy(alpha = 0.55f), NazunaViolet.copy(alpha = 0.4f)))
+                } else {
+                    Brush.horizontalGradient(listOf(NazunaViolet.copy(alpha = 0.55f), VendingCyan.copy(alpha = 0.28f)))
+                },
+            ),
         ) {
             Column(modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp)) {
+                if (!fromUser) {
+                    Text(
+                        text = speakerName,
+                        color = NeonRose,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.6.sp,
+                        ),
+                    )
+                    Spacer(Modifier.height(3.dp))
+                }
                 if (message.attachmentLabel.isNotBlank()) {
                     Text(
                         text = message.attachmentLabel,
-                        color = NightInk.work,
+                        color = VendingCyan,
                         style = MaterialTheme.typography.labelSmall,
                     )
                     Spacer(Modifier.height(4.dp))

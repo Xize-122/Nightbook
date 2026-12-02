@@ -8,6 +8,7 @@ import androidx.room.Transaction
 import androidx.room.Update
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
+import java.time.LocalDate
 
 /**
  * All millisecond ranges are half-open: [start, endExclusive).
@@ -307,7 +308,7 @@ abstract class NightbookDao {
     abstract suspend fun reviewTodoCandidates(recentDate: String): List<TodoEntity>
 
     internal suspend fun findReviewTodoMatch(draft: TodoEntity): ReviewTodoMatcher.Match? =
-        ReviewTodoMatcher.find(draft, reviewTodoCandidates(""))
+        ReviewTodoMatcher.find(draft, reviewTodoCandidates(recentTodoCutoffDate()))
 
     /**
      * The todo schema has no CONFIRMED status: AI drafts become ACTIVE on confirmation and DONE
@@ -341,7 +342,7 @@ abstract class NightbookDao {
 
     private suspend fun saveReviewTodos(drafts: List<TodoEntity>) {
         if (drafts.isEmpty()) return
-        val existing = reviewTodoCandidates("").toMutableList()
+        val existing = reviewTodoCandidates(recentTodoCutoffDate()).toMutableList()
         for (draft in drafts) {
             val match = ReviewTodoMatcher.find(draft, existing)
             if (match?.duplicate == true) continue
@@ -349,6 +350,8 @@ abstract class NightbookDao {
             existing += row.copy(id = insertTodo(row))
         }
     }
+
+    private fun recentTodoCutoffDate(): String = LocalDate.now().minusDays(14).toString()
 
     @Transaction
     open suspend fun saveManualStage(review: PhasedReviewEntity, todos: List<TodoEntity>) {

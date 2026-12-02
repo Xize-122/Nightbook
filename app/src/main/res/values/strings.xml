@@ -169,7 +169,7 @@
     <string name="settings_restore_success">数据恢复完成。</string>
     <string name="settings_restore_failed">恢复失败：文件格式不对或写入失败。</string>
     <string name="settings_restore_confirm_title">确认恢复数据？</string>
-    <string name="settings_restore_confirm_message">当前四张表会被备份文件完全覆盖。建议先导出一份现有数据。</string>
+    <string name="settings_restore_confirm_message">备份中包含的业务记录、双档案与总结计划会覆盖当前本机数据（旧版 v1 仅覆盖四张基础表）。建议先导出一份现有备份。</string>
 
     <string name="screenshot_analyzing_title">七草荠正在看这张截图</string>
     <string name="screenshot_analyzing">别动，让我把金额和商户看清楚……</string>
@@ -184,7 +184,7 @@
     <string name="todo_priority_medium">中优先</string>
     <string name="todo_priority_low">低优先</string>
 
-    <string name="ai_chat_greeting">喂，西沢。屋顶风正好，说吧。</string>
+    <string name="ai_chat_greeting">喂，%1$s。屋顶风正好，说吧。</string>
     <string name="ai_chat_thinking">她正在想怎么回你……</string>
     <string name="ai_phase_empty">没有。</string>
     <string name="ai_close">收起</string>
@@ -328,8 +328,8 @@
     <string name="settings_budget_saved">月预算已保存。</string>
     <string name="settings_balance_refresh_first">先刷新一次真实余额再校准。</string>
     <string name="settings_balance_calibrated">已按当前余额校准月初基线。</string>
-    <string name="settings_profiles_title">双档案</string>
-    <string name="settings_profiles_hint">台词补充本会拼到七草荠系统提示词末尾；印象档案供每日与双周复盘使用。</string>
+    <string name="settings_profiles_title">台词补充与长期印象</string>
+    <string name="settings_profiles_hint">台词补充本会作为语气参考附加到对话与复盘；长期印象档案由双周复盘持续维护。</string>
     <string name="settings_quotes_label">七草荠台词补充本</string>
     <string name="settings_quotes_hint">最多 4000 字，只补语气与口头禅，不覆盖硬规则。</string>
     <string name="settings_impression_label">用户长期印象档案</string>
@@ -358,8 +358,8 @@
     <string name="settings_cleanup_confirm">确认清理</string>
     <string name="phase_effective_window">本次只算：%1$s</string>
     <string name="settings_persona_kernel_title">七草荠人设内核</string>
-    <string name="settings_persona_version">v0.3.9.1 · NIGHT COVENANT</string>
-    <string name="settings_persona_kernel_hint">完整人设已随 v0.3.9.1 打进包内。闲聊保留人设；复盘只在第一句打招呼使用人设，正文改为固定机械格式。设置里的台词补充只叠加闲聊与招呼语气。</string>
+    <string name="settings_persona_version">v0.5.0 · CALL OF THE NIGHT</string>
+    <string name="settings_persona_kernel_hint">完整人设内核已内置。彻夜对话保持完整七草荠性格；每日、阶段与双周复盘开场保留人设招呼，正文在保证事实与数字精准的前提下保留轻度七草荠搭档语气。</string>
 
 
     <string name="settings_ai_filter_title">AI 消息筛选</string>

@@ -2,8 +2,13 @@ package com.nazuna.nightbook.review
 
 import com.nazuna.nightbook.data.NotifLogEntity
 import com.nazuna.nightbook.data.TransactionEntity
+import org.json.JSONObject
 
 private const val WORKBOOK_CHAR_LIMIT = 18_000
+private const val MAX_NOTIF_PER_APP = 24
+private const val MAX_NOTIF_TOTAL = 120
+private const val MAX_NOTIF_TITLE_CHARS = 120
+private const val MAX_NOTIF_CONTENT_CHARS = 260
 private val whitespace = Regex("\\s+")
 private val notificationNoise = Regex(
     """正在运行|后台运行|电量|充电中|USB|已连接到|WLAN|蓝牙|正在下载|下载完成|更新可用|正在同步|备份中|""" +
@@ -16,9 +21,23 @@ private val imageMetadata = Regex(
     RegexOption.IGNORE_CASE,
 )
 
-private data class ReviewNotification(val row: NotifLogEntity, val dedupKey: String, val highSignal: Boolean)
+private data class ReviewNotification(
+    val row: NotifLogEntity,
+    val dedupKey: String,
+    val highSignal: Boolean,
+    val truncated: Boolean,
+)
 
-internal fun reviewNotifications(rows: List<NotifLogEntity>): List<NotifLogEntity> {
+internal data class ReviewNotificationSelection(
+    val selected: List<NotifLogEntity>,
+    val droppedCount: Int,
+    val truncatedCount: Int,
+)
+
+internal fun reviewNotifications(rows: List<NotifLogEntity>): List<NotifLogEntity> =
+    selectReviewNotifications(rows).selected
+
+internal fun selectReviewNotifications(rows: List<NotifLogEntity>): ReviewNotificationSelection {
     val candidates = rows.mapNotNull { row ->
         val title = row.title.compact()
         val content = row.content.compact()
@@ -27,18 +46,62 @@ internal fun reviewNotifications(rows: List<NotifLogEntity>): List<NotifLogEntit
         if (notificationNoise.containsMatchIn(rawText) &&
             notificationNoise.replace(rawText, "").count(Char::isLetterOrDigit) < 24
         ) return@mapNotNull null
+        val clippedTitle = title.take(MAX_NOTIF_TITLE_CHARS)
+        val clippedContent = buildString {
+            append(content.take(MAX_NOTIF_CONTENT_CHARS))
+            if (content.length > MAX_NOTIF_CONTENT_CHARS) {
+                val cues = extractAssessmentCues(row.assessment)
+                if (cues.isNotBlank()) append(" [线索: ").append(cues).append(']')
+            }
+        }
+        val wasTruncated = title.length > MAX_NOTIF_TITLE_CHARS || content.length > MAX_NOTIF_CONTENT_CHARS
         ReviewNotification(
-            row = row.copy(title = title.take(90), content = content.take(90)),
-            dedupKey = "${row.appName}|${rawText.take(48)}",
+            row = row.copy(title = clippedTitle, content = clippedContent),
+            dedupKey = "${row.appName}|${rawText.take(64)}",
             highSignal = AiMessageFilter.protected(row),
+            truncated = wasTruncated,
         )
     }
-    return candidates.sortedWith(
+    val deduped = candidates.sortedWith(
         compareByDescending<ReviewNotification> { it.highSignal }
             .thenByDescending { it.row.timestamp }.thenByDescending { it.row.id },
     ).distinctBy { it.dedupKey }
-        .groupBy { it.row.appName }.values.flatMap { group -> group.take(8).map { it.row } }
-        .sortedWith(compareBy({ it.timestamp }, { it.id }))
+
+    val perAppCapped = deduped.groupBy { it.row.appName }.values.flatMap { group ->
+        group.take(MAX_NOTIF_PER_APP)
+    }
+    val finalPicked = perAppCapped.sortedWith(
+        compareByDescending<ReviewNotification> { it.highSignal }
+            .thenByDescending { it.row.timestamp }.thenByDescending { it.row.id },
+    ).take(MAX_NOTIF_TOTAL)
+
+    val droppedCount = (deduped.size - finalPicked.size).coerceAtLeast(0)
+    val truncatedCount = finalPicked.count { it.truncated }
+    val ordered = finalPicked.map { it.row }.sortedWith(compareBy({ it.timestamp }, { it.id }))
+    return ReviewNotificationSelection(
+        selected = ordered,
+        droppedCount = droppedCount,
+        truncatedCount = truncatedCount,
+    )
+}
+
+private fun extractAssessmentCues(assessmentJson: String?): String {
+    if (assessmentJson.isNullOrBlank()) return ""
+    return runCatching {
+        val results = JSONObject(assessmentJson).optJSONArray("results") ?: return ""
+        val cues = LinkedHashSet<String>()
+        for (i in 0 until results.length()) {
+            val item = results.optJSONObject(i) ?: continue
+            for (key in listOf("facts", "actions")) {
+                val arr = item.optJSONArray(key) ?: continue
+                for (j in 0 until arr.length()) {
+                    val text = arr.optString(j, "").compact()
+                    if (text.isNotBlank()) cues += text
+                }
+            }
+        }
+        cues.joinToString("；").take(120)
+    }.getOrDefault("")
 }
 
 internal fun reviewTransactions(rows: List<TransactionEntity>): List<TransactionEntity> = rows

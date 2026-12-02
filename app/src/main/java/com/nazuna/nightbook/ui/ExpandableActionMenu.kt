@@ -46,8 +46,8 @@ import androidx.compose.ui.unit.sp
 import com.nazuna.nightbook.R
 
 /**
- * The single global neon action entry. It sits above the bottom nav and expands upward with a
- * dimmed scrim and frosted action rows.
+ * Call of the Night neon command menu. Floats above the bottom capsule dock and opens upward
+ * with glowing frosted command cards.
  */
 @Composable
 internal fun ExpandableActionMenu(
@@ -75,7 +75,7 @@ internal fun ExpandableActionMenu(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(NightInk.midnight.copy(alpha = 0.68f))
+                    .background(NightInk.midnight.copy(alpha = 0.74f))
                     .clickable { expanded = false },
             )
         }
@@ -84,31 +84,56 @@ internal fun ExpandableActionMenu(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
-                .padding(end = 16.dp, bottom = 78.dp),
+                .padding(end = 16.dp, bottom = 88.dp),
             horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             AnimatedVisibility(
                 visible = expanded,
                 enter = fadeIn() + slideInVertically(initialOffsetY = { it / 2 }),
                 exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 2 }),
             ) {
+                val menuShape = RoundedCornerShape(24.dp)
                 Column(
                     modifier = Modifier
-                        .width(250.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(NightInk.card.copy(alpha = 0.94f))
+                        .width(264.dp)
+                        .clip(menuShape)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    SurfaceElevated.copy(alpha = 0.96f),
+                                    SurfaceNight.copy(alpha = 0.96f),
+                                ),
+                            ),
+                        )
                         .border(
                             1.dp,
-                            NightInk.rose.copy(alpha = 0.36f),
-                            RoundedCornerShape(24.dp),
+                            Brush.linearGradient(
+                                listOf(
+                                    NeonRose.copy(alpha = 0.65f),
+                                    NazunaViolet.copy(alpha = 0.55f),
+                                    VendingCyan.copy(alpha = 0.45f),
+                                ),
+                            ),
+                            menuShape,
                         )
-                        .padding(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
+                    Text(
+                        text = "NIGHT COMMANDS · 快捷指令",
+                        color = NazunaViolet.copy(alpha = 0.85f),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            letterSpacing = 1.2.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
                     ActionRow(
                         label = stringResource(R.string.action_upload_image),
                         hint = stringResource(R.string.action_upload_image_hint),
+                        accent = VendingCyan,
                         onClick = {
                             expanded = false
                             onUploadImage()
@@ -117,6 +142,7 @@ internal fun ExpandableActionMenu(
                     ActionRow(
                         label = stringResource(R.string.action_upload_table),
                         hint = stringResource(R.string.action_upload_table_hint),
+                        accent = NazunaViolet,
                         onClick = {
                             expanded = false
                             onUploadTable()
@@ -125,6 +151,7 @@ internal fun ExpandableActionMenu(
                     ActionRow(
                         label = stringResource(R.string.action_quick_bill),
                         hint = stringResource(R.string.action_quick_bill_hint),
+                        accent = BeerGold,
                         onClick = {
                             expanded = false
                             onQuickBill()
@@ -133,6 +160,7 @@ internal fun ExpandableActionMenu(
                     ActionRow(
                         label = stringResource(R.string.action_new_todo),
                         hint = stringResource(R.string.action_new_todo_hint),
+                        accent = NeonRose,
                         onClick = {
                             expanded = false
                             onNewTodo()
@@ -141,39 +169,49 @@ internal fun ExpandableActionMenu(
                 }
             }
 
-            Surface(
-                onClick = { expanded = !expanded },
-                shape = CircleShape,
-                color = NightInk.rose,
-                contentColor = NightInk.midnight,
-                shadowElevation = 18.dp,
-                modifier = Modifier
-                    .size(58.dp)
-                    .border(1.dp, Color.White.copy(alpha = 0.42f), CircleShape),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .background(
-                                Brush.radialGradient(
-                                    colors = listOf(
-                                        Color.White.copy(alpha = 0.22f),
-                                        Color.Transparent,
-                                    ),
+            Box(contentAlignment = Alignment.Center) {
+                // Soft outer neon halo
+                Box(
+                    modifier = Modifier
+                        .size(66.dp)
+                        .background(
+                            Brush.radialGradient(
+                                listOf(
+                                    NeonRose.copy(alpha = 0.38f),
+                                    NazunaViolet.copy(alpha = 0.14f),
+                                    Color.Transparent,
                                 ),
                             ),
-                    )
-                    Text(
-                        text = "+",
-                        textAlign = TextAlign.Center,
-                        color = NightInk.midnight,
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 30.sp,
+                            CircleShape,
                         ),
-                        modifier = Modifier.rotate(rotation),
-                    )
+                )
+                Surface(
+                    onClick = { expanded = !expanded },
+                    shape = CircleShape,
+                    color = Color.Transparent,
+                    shadowElevation = 14.dp,
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(NeonRose, NazunaViolet),
+                            ),
+                        )
+                        .border(1.2.dp, Color.White.copy(alpha = 0.45f), CircleShape),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "+",
+                            textAlign = TextAlign.Center,
+                            color = BgObsidian,
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 30.sp,
+                            ),
+                            modifier = Modifier.rotate(rotation),
+                        )
+                    }
                 }
             }
         }
@@ -184,21 +222,31 @@ internal fun ExpandableActionMenu(
 private fun ActionRow(
     label: String,
     hint: String,
+    accent: Color,
     onClick: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(16.dp))
+            .background(BgObsidian.copy(alpha = 0.34f))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .height(26.dp)
+                .clip(RoundedCornerShape(50))
+                .background(accent),
+        )
+        Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = label,
                 color = NightInk.text,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
             )
             Spacer(Modifier.height(1.dp))
             Text(
@@ -208,6 +256,6 @@ private fun ActionRow(
             )
         }
         Spacer(Modifier.width(4.dp))
-        Text("›", color = NightInk.rose, style = MaterialTheme.typography.titleMedium)
+        Text("›", color = accent, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
     }
 }

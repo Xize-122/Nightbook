@@ -1,6 +1,8 @@
 package com.nazuna.nightbook.ui.screens
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,7 +40,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,12 +55,16 @@ import com.nazuna.nightbook.data.Ledger
 import com.nazuna.nightbook.data.TodoEntity
 import com.nazuna.nightbook.ui.rememberLocalClock
 import com.nazuna.nightbook.data.TransactionEntity
-import com.nazuna.nightbook.ui.NightInk
-import com.nazuna.nightbook.ui.NightCard
 import com.nazuna.nightbook.ui.BeerGold
 import com.nazuna.nightbook.ui.MintStatus
+import com.nazuna.nightbook.ui.NazunaViolet
+import com.nazuna.nightbook.ui.NeonRose
+import com.nazuna.nightbook.ui.NightBadge
+import com.nazuna.nightbook.ui.NightCard
+import com.nazuna.nightbook.ui.NightInk
 import com.nazuna.nightbook.ui.NightSectionHeader
 import com.nazuna.nightbook.ui.NightTabs
+import com.nazuna.nightbook.ui.VendingCyan
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -309,7 +317,47 @@ internal fun RecordsScreen(
                     val at = Instant.ofEpochMilli(event.time).atZone(zone)
                     val stamp = if (at.toLocalDate() > selectedReviewDate && at.toLocalTime() == java.time.LocalTime.MIDNIGHT)
                         "24:00" else at.toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm"))
-                    TextButton(onClick = event.open) { Text("$stamp  ${event.label}") }
+                    val nodeAccent = when {
+                        event.id.startsWith("bill-") -> BeerGold
+                        event.id.startsWith("task-") -> MintStatus
+                        else -> NazunaViolet
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.width(46.dp),
+                        ) {
+                            Text(
+                                text = stamp,
+                                color = nodeAccent,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .background(nodeAccent, CircleShape),
+                            )
+                        }
+                        NightCard(
+                            modifier = Modifier.weight(1f).clickable(onClick = event.open),
+                            accentStrip = nodeAccent,
+                            contentPadding = PaddingValues(horizontal = 13.dp, vertical = 11.dp),
+                        ) {
+                            Text(
+                                text = event.label,
+                                color = NightInk.text,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -407,28 +455,93 @@ private fun MonthOverview(month: YearMonth, transactions: List<TransactionEntity
     val confirmed = transactions.filter { it.status == "CONFIRMED" }
     val totals = Ledger.totals(confirmed)
     val expense = Ledger.yuan(totals.expense)
+    val personal = Ledger.yuan(totals.personal)
+    val unrecovered = Ledger.yuan((totals.receivable - totals.recovered).coerceAtLeast(0L))
+    val recovered = Ledger.yuan(totals.recovered)
     val income = Ledger.yuan(totals.income)
-    NightCard {
-        Text(
-            text = stringResource(
-                R.string.records_month_label,
-                month.year,
-                month.monthValue,
-            ),
-            color = NightInk.muted,
-            style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.8.sp),
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = stringResource(R.string.records_month_expense),
-            color = NightInk.muted,
-            style = MaterialTheme.typography.labelSmall,
-        )
-        Text(
-            text = "¥" + money(expense),
-            color = NightInk.rose,
-            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Light),
-        )
+    val portraitRes = if (totals.expense > 0L) R.drawable.nazuna_face_smug else R.drawable.nazuna_face_blush
+    NightCard(accentStrip = BeerGold) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.records_month_label, month.year, month.monthValue) + " · 深夜售货机",
+                    color = BeerGold,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        letterSpacing = 0.8.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = stringResource(R.string.records_month_expense),
+                    color = NightInk.muted,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                Text(
+                    text = "¥" + money(expense),
+                    color = NeonRose,
+                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                )
+            }
+            Image(
+                painter = painterResource(portraitRes),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(58.dp)
+                    .clip(CircleShape)
+                    .background(NightInk.midnight)
+                    .border(1.5.dp, BeerGold.copy(alpha = 0.65f), CircleShape),
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        // Proportional neon bar: Personal vs Receivable vs Recovered
+        val barTotal = (totals.personal + (totals.receivable - totals.recovered).coerceAtLeast(0L) + totals.recovered)
+            .coerceAtLeast(1L)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(RoundedCornerShape(50))
+                .background(NightInk.midnight.copy(alpha = 0.7f)),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            if (totals.personal > 0L) {
+                Box(
+                    Modifier
+                        .weight(totals.personal.toFloat() / barTotal)
+                        .height(8.dp)
+                        .background(NeonRose),
+                )
+            }
+            val openRec = (totals.receivable - totals.recovered).coerceAtLeast(0L)
+            if (openRec > 0L) {
+                Box(
+                    Modifier
+                        .weight(openRec.toFloat() / barTotal)
+                        .height(8.dp)
+                        .background(VendingCyan),
+                )
+            }
+            if (totals.recovered > 0L) {
+                Box(
+                    Modifier
+                        .weight(totals.recovered.toFloat() / barTotal)
+                        .height(8.dp)
+                        .background(MintStatus),
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ReviewMetric(label = "个人净承担", value = "¥${money(personal)}", modifier = Modifier.weight(1f))
+            ReviewMetric(label = "待收垫付", value = "¥${money(unrecovered)}", modifier = Modifier.weight(1f))
+            ReviewMetric(label = "已核销回款", value = "¥${money(recovered)}", modifier = Modifier.weight(1f))
+        }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
             Text(
@@ -448,26 +561,45 @@ private fun MonthOverview(month: YearMonth, transactions: List<TransactionEntity
 @Composable
 private fun BillRow(transaction: TransactionEntity, onClick: () -> Unit) {
     val income = transaction.type == "INCOME"
-    val accent = if (income) MintStatus else BeerGold
-    NightCard(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+    val accent = when {
+        transaction.settlesId != null -> VendingCyan
+        income -> MintStatus
+        else -> BeerGold
+    }
+    val purposeTag = when {
+        transaction.settlesId != null -> "核销回款"
+        transaction.type == "EXPENSE" && transaction.purpose == "SPLIT" -> "AA 垫付"
+        transaction.type == "EXPENSE" && transaction.purpose == "REIMBURSEMENT" -> "待报销"
+        transaction.type == "EXPENSE" && transaction.purpose == "REFUND" -> "退款跟进"
+        else -> null
+    }
+    NightCard(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        accentStrip = accent,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .background(accent, CircleShape),
-            )
-            Spacer(Modifier.width(11.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = transaction.merchant.ifBlank { stringResource(R.string.unknown_merchant) },
-                    color = NightInk.text,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = transaction.merchant.ifBlank { stringResource(R.string.unknown_merchant) },
+                        color = NightInk.text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (purposeTag != null) {
+                        NightBadge(label = purposeTag, accent = VendingCyan)
+                    }
+                }
                 Spacer(Modifier.height(3.dp))
                 Text(
                     text = "${transaction.category} · " +
@@ -485,7 +617,7 @@ private fun BillRow(transaction: TransactionEntity, onClick: () -> Unit) {
             Text(
                 text = (if (income) "+" else "-") + "¥" + money(transaction.amount),
                 color = accent,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
             )
         }
     }

@@ -1,13 +1,15 @@
 # APK 清单
 
-当前交付版为 `Nightbook-v0.4.5-debug.apk`（versionCode 15）。
+当前交付版为 `Nightbook-v0.5.0-debug.apk`（versionCode 20）。
 
+- `artifacts/apk/Nightbook-v0.5.0-debug.apk` · 17,785,548 字节 · `2675dcc5918d82027f14f37f8b4e94c434f8e480b666be8f27e8a2a0419b4e03`
+  - 签名证书 SHA-256：`5033c18ca51a1e5977d525b623d4440b8a52a2a421f7f720c10e5bc77d4d8f36`（本机新 Debug 签名；从 v0.4.5 升级前请先导出 JSON v2 备份，卸载旧版后再安装并恢复）
 - `artifacts/apk/Nightbook-v0.4.5-debug.apk` · 17,750,523 字节 · `eb43ba92b0897076e24bac1ee0ce580f9b3fb02a9af69724a6b44826d0a3530b`
 - `artifacts/apk/Nightbook-v0.4.1.1-debug.apk` · 10,520,971 字节 · `a737f1a5e6d1ba13fef26bd0eefe8fb5b90efa17f1ea488d279d2f6f8f383873`
 - `artifacts/apk/Nightbook-v0.4.1-debug.apk` · 10,520,971 字节 · `28679994cb4852988210112d44d76a895c24c8e9d4df563a2b6faba1a4b3f2b7`
 - `artifacts/apk/Nightbook-v0.4.0-debug.apk` · 10,828,171 字节 · `65683dbdb8d0ee84092d99c5d152ca5af3b2d0a6dc51dccea1f3503696e01471`
 
-上面列出的 APK 使用同一签名证书。证书 SHA-256 为 `361b885b7a74411e7b49b7d9280bbb9b21aab69ff91500647461f7cd320772f2`。
+`v0.4.0`–`v0.4.5` 使用旧构建环境同一签名证书（SHA-256 为 `361b885b7a74411e7b49b7d9280bbb9b21aab69ff91500647461f7cd320772f2`）。`v0.5.0` 起使用本机 Debug 证书签名（SHA-256 为 `5033c18ca51a1e5977d525b623d4440b8a52a2a421f7f720c10e5bc77d4d8f36`）。
 
 历史版本放在 `history/`，用于回溯，不建议覆盖安装到当前数据上。
 
