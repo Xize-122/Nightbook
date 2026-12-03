@@ -1489,7 +1489,7 @@ internal fun SettingsScreen(
     fun LazyListScope.dataSettings() {
         item(key = "settings-version") {
             val version = remember(context) {
-                context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.5.1"
+                context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.5.1.1"
             }
             val databaseStatus by produceState("正在检查数据库…", database) {
                 value = try {

@@ -1,7 +1,6 @@
 package com.nazuna.nightbook.ui.screens
 
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.text.ClickableText
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,6 +20,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,9 +29,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nazuna.nightbook.data.NightbookDao
 import com.nazuna.nightbook.data.DailyReviewEntity
@@ -41,6 +39,8 @@ import com.nazuna.nightbook.data.PhasedReviewEntity
 import com.nazuna.nightbook.data.ReviewMode
 import com.nazuna.nightbook.data.TodoEntity
 import com.nazuna.nightbook.data.TransactionEntity
+import com.nazuna.nightbook.data.displayTitle
+import com.nazuna.nightbook.review.cleanReviewBody
 import com.nazuna.nightbook.ui.NightInk
 import com.nazuna.nightbook.ui.DangerCrimson
 import com.nazuna.nightbook.ui.NazunaViolet
@@ -48,7 +48,9 @@ import com.nazuna.nightbook.ui.SurfaceElevated
 import com.nazuna.nightbook.ui.ThoughtDisclosure
 import com.nazuna.nightbook.ui.decodeTaskList
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.time.Instant
 import java.time.ZoneId
@@ -129,13 +131,15 @@ internal fun ReviewTraceDialog(
     var selection by remember { mutableStateOf<NotifLogEntity?>(null) }
     var correction by remember { mutableStateOf("") }
     var feedback by remember { mutableStateOf<String?>(null) }
+    var showSources by remember(initial.key) { mutableStateOf(false) }
+    var sourceLabels by remember(initial.key) { mutableStateOf<Map<String, String>>(emptyMap()) }
     fun openSource(kind: String, id: Long) {
         scope.launch {
             when (kind) {
                 "N" -> runCatching { dao.notifLog(id) }.onSuccess { log ->
                     selection = log?.takeIf { it.excludedUntil == null || it.excludedUntil > System.currentTimeMillis() }
                     correction = selection?.content.orEmpty()
-                    feedback = if (selection == null) "通知 N$id 已清理或已过期" else null
+                    feedback = if (selection == null) "该通知已清理或已过期" else null
                 }.onFailure { feedback = "读取通知失败，请重试" }
                 "T" -> runCatching { dao.transaction(id) }.onSuccess { bill ->
                     if (bill == null) feedback = "账单已撤除" else openBill(bill)
@@ -146,22 +150,48 @@ internal fun ReviewTraceDialog(
             }
         }
     }
-    val sourceKinds = mapOf("N" to "notifications", "T" to "transactions", "D" to "todos")
     val date = DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(ZoneId.systemDefault())
-    val linkedSummary = buildAnnotatedString {
-        var last = 0
-        for (match in Regex("\\[([NTD])([0-9]+)\\]").findAll(row.summary)) {
-            val kind = match.groupValues[1]
-            val id = match.groupValues[2].toLongOrNull() ?: continue
-            if (id !in ids(sourceKinds.getValue(kind))) continue
-            append(row.summary.substring(last, match.range.first))
-            pushStringAnnotation(kind, id.toString())
-            withStyle(SpanStyle(color = NightInk.rose)) { append(match.value) }
-            pop()
-            last = match.range.last + 1
+    val timeOnly = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
+    val notifIds = remember(refs) { ids("notifications") }
+    val txIds = remember(refs) { ids("transactions") }
+    val todoIds = remember(refs) { ids("todos") }
+    val totalSources = notifIds.size + txIds.size + todoIds.size
+    val cleanedSummary = remember(row.summary) { cleanReviewBody(row.summary) }
+    val cleanedNote = remember(row.userNote) { cleanReviewBody(row.userNote) }
+
+    LaunchedEffect(showSources, row.references) {
+        if (!showSources || totalSources == 0 || sourceLabels.isNotEmpty()) return@LaunchedEffect
+        val loaded = withContext(Dispatchers.IO) {
+            val map = LinkedHashMap<String, String>()
+            txIds.forEach { id ->
+                val bill = runCatching { dao.transaction(id) }.getOrNull()
+                map["T:$id"] = if (bill != null) {
+                    val sign = if (bill.type == "INCOME") "+" else "-"
+                    val amt = String.format(Locale.US, "%.2f", bill.amount)
+                    "账单 · ${timeOnly.format(Instant.ofEpochMilli(bill.timestamp))} ${bill.displayTitle()} $sign¥$amt"
+                } else {
+                    "账单 · 已删除"
+                }
+            }
+            todoIds.forEach { id ->
+                val task = runCatching { dao.todo(id) }.getOrNull()
+                map["D:$id"] = if (task != null) "待办 · ${task.title}" else "待办 · 已删除"
+            }
+            notifIds.forEach { id ->
+                val log = runCatching { dao.notifLog(id) }.getOrNull()
+                    ?.takeIf { it.excludedUntil == null || it.excludedUntil > System.currentTimeMillis() }
+                map["N:$id"] = if (log != null) {
+                    val snippet = log.content.ifBlank { log.title }.replace(Regex("\\s+"), " ").trim().take(28)
+                    "${timeOnly.format(Instant.ofEpochMilli(log.timestamp))} ${log.appName} · $snippet"
+                } else {
+                    "通知 · 已清理或已过期"
+                }
+            }
+            map
         }
-        append(row.summary.substring(last))
+        sourceLabels = loaded
     }
+
     AlertDialog(
         onDismissRequest = close,
         containerColor = SurfaceElevated,
@@ -180,17 +210,16 @@ internal fun ReviewTraceDialog(
                     Text("覆盖 ${date.format(Instant.ofEpochMilli(start))} 至 ${date.format(Instant.ofEpochMilli(end))}", color = NightInk.muted)
                 }
                 row.tableName?.takeIf { it.isNotBlank() }?.let { Text("工作表 · $it", color = NightInk.muted) }
-                if (row.userNote.isNotBlank()) Text(row.userNote, color = NazunaViolet,
+                if (cleanedNote.isNotBlank()) Text(cleanedNote, color = NazunaViolet,
                     style = MaterialTheme.typography.bodyMedium)
                 row.metrics?.let { Text(it, color = NightInk.muted, style = MaterialTheme.typography.bodySmall) }
-                ClickableText(linkedSummary, style = MaterialTheme.typography.bodyMedium.copy(color = NightInk.text)) { offset ->
-                    linkedSummary.getStringAnnotations(offset, offset).firstOrNull()?.let { link ->
-                        link.item.toLongOrNull()?.let { openSource(link.tag, it) }
-                    }
-                }
+                Text(cleanedSummary, style = MaterialTheme.typography.bodyMedium.copy(color = NightInk.text))
                 row.taskGroups.filter { it.second.isNotEmpty() }.forEach { (label, tasks) ->
                     Text(label, style = MaterialTheme.typography.titleSmall)
-                    tasks.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
+                    tasks.forEach { task ->
+                        val cleaned = cleanReviewBody(task)
+                        if (cleaned.isNotBlank()) Text("• $cleaned", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
                 ThoughtDisclosure(row.reasoning)
                 if (refs == null && row.tableName.isNullOrBlank()) Text("该记录没有保存来源清单。", color = NightInk.muted)
@@ -210,10 +239,46 @@ internal fun ReviewTraceDialog(
                         }
                     }) { Text("保存更正") }
                 }
-                sourceKinds.forEach { (kind, key) ->
-                    val label = when (kind) { "N" -> "通知"; "T" -> "账单"; else -> "待办" }
-                    ids(key).forEach { id ->
-                        TextButton(onClick = { openSource(kind, id) }) { Text("$label $kind$id") }
+                if (totalSources > 0) {
+                    val summaryParts = buildList {
+                        if (notifIds.isNotEmpty()) add("${notifIds.size} 条通知")
+                        if (txIds.isNotEmpty()) add("${txIds.size} 笔账单")
+                        if (todoIds.isNotEmpty()) add("${todoIds.size} 条待办")
+                    }.joinToString(" · ")
+                    TextButton(onClick = { showSources = !showSources }) {
+                        Text(
+                            text = if (showSources) "收起来源明细（$summaryParts）" else "查看来源明细（$summaryParts）",
+                            color = NightInk.muted,
+                        )
+                    }
+                    if (showSources) {
+                        txIds.forEach { id ->
+                            TextButton(onClick = { openSource("T", id) }) {
+                                Text(
+                                    text = sourceLabels["T:$id"] ?: "加载账单中…",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        todoIds.forEach { id ->
+                            TextButton(onClick = { openSource("D", id) }) {
+                                Text(
+                                    text = sourceLabels["D:$id"] ?: "加载待办中…",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        notifIds.forEach { id ->
+                            TextButton(onClick = { openSource("N", id) }) {
+                                Text(
+                                    text = sourceLabels["N:$id"] ?: "加载通知中…",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
                 }
             }

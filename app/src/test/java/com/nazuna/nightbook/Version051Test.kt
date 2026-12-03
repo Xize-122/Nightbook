@@ -6,8 +6,11 @@ import com.nazuna.nightbook.data.SummaryWindowEntity
 import com.nazuna.nightbook.data.TransactionEntity
 import com.nazuna.nightbook.data.displayTitle
 import com.nazuna.nightbook.review.LlmReviewClient
+import com.nazuna.nightbook.review.NazunaPrompts
 import com.nazuna.nightbook.review.SummaryPlan
 import com.nazuna.nightbook.review.SummaryScheduler
+import com.nazuna.nightbook.review.cleanReviewBody
+import com.nazuna.nightbook.review.clipAtSentenceBoundary
 import com.nazuna.nightbook.review.modelCompletionBody
 import com.nazuna.nightbook.review.selectReviewNotifications
 import org.junit.Assert.assertEquals
@@ -118,5 +121,46 @@ class Version051Test {
         assertFalse(SecretCipher.isEncrypted("sk-legacy-plain"))
         assertEquals("sk-legacy-plain", SecretCipher.decrypt("sk-legacy-plain"))
         assertEquals("", SecretCipher.decrypt(""))
+    }
+
+    @Test
+    fun cleanReviewBodyRemovesNestedAndBareSourceIdsWithoutDamagingContent() {
+        val sample = """
+            BOSS直聘一口气砸来10条消息（[N3006][N3007][N3013]），同时13:48中国移动提醒余额只剩6.95元（[N3037]）。
+            窗口内只有11:20美团20.70元一笔[T31][N2855]，涉及T2V/R2V质检和D144回复，到17:16还在猜去阿里还是腾讯（[N333
+            滴滴青桔14:42关锁成功 [N3137]
+        """.trimIndent()
+        val cleaned = cleanReviewBody(sample)
+        assertFalse(cleaned.contains("N3006"))
+        assertFalse(cleaned.contains("N3037"))
+        assertFalse(cleaned.contains("T31"))
+        assertFalse(cleaned.contains("N2855"))
+        assertFalse(cleaned.contains("N333"))
+        assertFalse(cleaned.contains("N3137"))
+        assertFalse(cleaned.contains("D144"))
+        assertFalse(cleaned.contains("（）"))
+        assertTrue(cleaned.contains("BOSS直聘一口气砸来10条消息，同时13:48中国移动提醒余额只剩6.95元。"))
+        assertTrue(cleaned.contains("T2V/R2V质检"))
+        assertTrue(cleaned.contains("滴滴青桔14:42关锁成功"))
+    }
+
+    @Test
+    fun clipAtSentenceBoundaryAvoidsMidWordTruncation() {
+        val text = "第一句完整结束。第二句也是完整的结论，信息量足够！第三句超长内容会被优雅裁掉不再断在半个词上"
+        val clipped = clipAtSentenceBoundary(text, 34)
+        assertEquals("第一句完整结束。第二句也是完整的结论，信息量足够！", clipped)
+    }
+
+    @Test
+    fun reviewSystemPromptForbidsInternalIdsWhileKeepingNazunaTone() {
+        val prompt = NazunaPrompts.buildSystemPrompt(
+            mode = NazunaPrompts.Mode.REVIEW,
+            outputContract = "contract",
+            customQuotes = "",
+            liveProfile = "对用户的称呼：西泽",
+        )
+        assertTrue(prompt.contains("严禁出现"))
+        assertTrue(prompt.contains("七草荠"))
+        assertFalse(prompt.contains("保留 [N编号]"))
     }
 }

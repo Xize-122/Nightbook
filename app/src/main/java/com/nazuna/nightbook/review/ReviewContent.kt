@@ -122,13 +122,15 @@ private fun extractAssessmentCues(assessmentJson: String?): String {
 
 internal fun reviewTransactions(rows: List<TransactionEntity>): List<TransactionEntity> = rows
     .filter { row ->
-        row.status == "CONFIRMED" ||
-            (row.status == "PENDING" && row.amount.isFinite() && row.amount > 0 &&
-                row.merchant.isNotBlank() && row.merchant != "未知商户")
+        row.amount.isFinite() && row.amount > 0 &&
+            (row.status == "CONFIRMED" ||
+                (row.status == "PENDING" &&
+                    (row.itemTitle.isNotBlank() || (row.merchant.isNotBlank() && row.merchant != "未知商户"))))
     }
     .map { row ->
         row.copy(
             merchant = row.merchant.safeBillText(60).ifBlank { "未知商户" },
+            itemTitle = row.itemTitle.safeBillText(80),
             category = row.category.safeBillText(24),
             channel = row.channel.safeBillText(24),
             note = row.note.safeBillText(24),
@@ -206,3 +208,66 @@ internal fun splitReviewReply(content: String): ReviewReply {
 }
 
 private fun String.compact(): String = replace(whitespace, " ").trim()
+
+private val parenthesizedSourceMarkers = Regex(
+    """[（(]\s*(?:[\[【]?\s*[NTD]\d+\s*[]】]?(?:\s*[,，、/·\-–—]\s*|\s*))+[）)]?""",
+    RegexOption.IGNORE_CASE,
+)
+private val bracketedSourceMarker = Regex(
+    """(?:[\[【(（]\s*[NTD]\d+(?:\s*[,，、/·\-–—]\s*[NTD]?\d+)*\s*[]】)）]|[\[【(（]\s*[NTD]\d+\s*$)(?:[ \t]*[:：])?""",
+    RegexOption.IGNORE_CASE,
+)
+private val bareSourceMarker = Regex(
+    """(?:(?<![A-Za-z0-9])[NT]\d+(?![A-Za-z0-9])|(?<![A-Za-z0-9])D\d{2,}(?![A-Za-z0-9]))(?:[ \t]*[:：])?""",
+    RegexOption.IGNORE_CASE,
+)
+private val emptyParens = Regex("""[（(]\s*[）)]""")
+private val spaceBeforeCjkPunct = Regex("""[ \t]+([，。！？；：、）\]】])""")
+private val multiInlineSpaces = Regex("""[ \t]{2,}""")
+private val bulletPrefix = Regex("""^\s*(?:[-*+•]\s+|\d+[.、)]\s*)""")
+private val sourceListHeading = Regex(
+    """^(?:(?:以下是|以下为|已(?:用到|使用)的|本次(?:使用|参考|用到)的|有效|原始|提取的|窗口内的?)\s*)?""" +
+        """(?:通知|账单|交易)(?:(?:与|和|及|、|/)(?:通知|账单|交易))*\s*(?:清单|列表|明细|逐条记录)?$""",
+)
+
+internal fun cleanReviewBody(body: String): String {
+    var inSourceList = false
+    return body.lineSequence().mapNotNull { line ->
+        val heading = line.trim { it.isWhitespace() || it in "#*【】[]:：。" }
+        val bullet = bulletPrefix.find(line)
+        val firstMarker = bracketedSourceMarker.find(line) ?: bareSourceMarker.find(line)
+        val sourceBullet = bullet != null && firstMarker?.range?.first == bullet.range.last + 1
+        when {
+            sourceListHeading.matches(heading) -> {
+                inSourceList = true
+                null
+            }
+            sourceBullet || (inSourceList && (bullet != null || line.trimStart().startsWith('|'))) -> null
+            else -> {
+                if (line.isNotBlank()) inSourceList = false
+                var cleaned = parenthesizedSourceMarkers.replace(line, "")
+                cleaned = bracketedSourceMarker.replace(cleaned, "")
+                cleaned = bareSourceMarker.replace(cleaned, "")
+                cleaned = emptyParens.replace(cleaned, "")
+                cleaned = spaceBeforeCjkPunct.replace(cleaned, "$1")
+                cleaned = multiInlineSpaces.replace(cleaned, " ").trimEnd()
+                if (firstMarker?.range?.first == line.indexOfFirst { !it.isWhitespace() }) cleaned.trimStart() else cleaned
+            }
+        }
+    }.joinToString("\n").trim()
+}
+
+internal fun clipAtSentenceBoundary(text: String, maxChars: Int): String {
+    val compact = text.compact()
+    if (compact.length <= maxChars) return compact
+    val slice = compact.take(maxChars)
+    val sentenceCut = slice.lastIndexOfAny(charArrayOf('。', '！', '？', '!', '?', '；', ';'))
+    if (sentenceCut >= maxChars / 2) {
+        return slice.substring(0, sentenceCut + 1).trimEnd()
+    }
+    val clauseCut = slice.lastIndexOfAny(charArrayOf('，', '、', ','))
+    if (clauseCut >= (maxChars * 2) / 3) {
+        return slice.substring(0, clauseCut).trimEnd() + "…"
+    }
+    return compact.take((maxChars - 1).coerceAtLeast(1)).trimEnd() + "…"
+}

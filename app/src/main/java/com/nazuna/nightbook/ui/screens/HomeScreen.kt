@@ -79,6 +79,7 @@ import com.nazuna.nightbook.data.ReviewTodoMatcher
 import com.nazuna.nightbook.data.SmartBillParser
 import com.nazuna.nightbook.data.TodoEntity
 import com.nazuna.nightbook.data.displayTitle
+import com.nazuna.nightbook.review.cleanReviewBody
 import com.nazuna.nightbook.ui.BillItemTitleField
 import com.nazuna.nightbook.ui.merchantItemTitleSuggestion
 import com.nazuna.nightbook.data.TransactionEntity
@@ -158,7 +159,7 @@ internal fun HomeScreen(
     }
 
     val expense24h = Ledger.yuan(Ledger.totals(recentTransactions).expense)
-    val bubbleText = latestReview?.let { it.userNote.ifBlank { it.summary } }
+    val bubbleText = latestReview?.let { cleanReviewBody(it.userNote.ifBlank { it.summary }) }
         ?.trim()
         ?.takeIf { it.isNotBlank() }
         ?.let { summary ->

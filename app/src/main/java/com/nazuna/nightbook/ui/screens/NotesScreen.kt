@@ -64,6 +64,7 @@ import com.nazuna.nightbook.ui.BeerGold
 import com.nazuna.nightbook.ui.MintStatus
 import com.nazuna.nightbook.ui.NazunaViolet
 import com.nazuna.nightbook.ui.NeonRose
+import com.nazuna.nightbook.review.cleanReviewBody
 import com.nazuna.nightbook.ui.NightBadge
 import com.nazuna.nightbook.ui.NightCard
 import com.nazuna.nightbook.ui.NightSectionHeader
@@ -317,7 +318,7 @@ private fun ReviewHistoryCard(
                 fontWeight = FontWeight.SemiBold, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(Instant.ofEpochMilli(entry.time).atZone(zone).format(historyDateFormat), color = TextSecondary,
                 style = MaterialTheme.typography.labelSmall)
-            val subtitle = entry.trace.userNote.ifBlank { entry.trace.tableName.orEmpty() }
+            val subtitle = cleanReviewBody(entry.trace.userNote.ifBlank { entry.trace.tableName.orEmpty() })
             if (subtitle.isNotBlank()) {
                 Text(subtitle, color = TextSecondary, style = MaterialTheme.typography.bodySmall,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
