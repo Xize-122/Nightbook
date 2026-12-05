@@ -6,7 +6,9 @@
 
 两个人吃了 68 元的宵夜。跟着这笔账，看看怎样核对付款、区分个人承担和垫付，再从阶段复盘找回原始通知。
 
-[下载介绍视频（MP4）](docs/media/nightbook-intro.mp4) · 1 分钟 · 普通话旁白与中文字幕 · v0.5.1.1 应用实录，使用虚构演示数据。
+https://github.com/user-attachments/assets/a1ccfc3b-d421-4995-9b74-3b906b3cb8b3
+
+[下载介绍视频（MP4）](https://github.com/Xize-122/Nightbook/raw/refs/heads/main/docs/media/nightbook-intro.mp4) · 1 分钟 · 普通话旁白与中文字幕 · v0.5.1.1 应用实录，使用虚构演示数据。
 
 - 包名：`com.nazuna.nightbook`
 - 版本：`0.5.1.1`（versionCode 22），Room v8
