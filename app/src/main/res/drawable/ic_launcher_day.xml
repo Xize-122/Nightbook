@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Rounded indigo backdrop -->
+    <path
+        android:fillColor="#4F46E5"
+        android:pathData="M0,0H108V108H0Z" />
+    <path
+        android:fillColor="#6366F1"
+        android:pathData="M0,0H108V54C78,66 34,42 0,58Z" />
+    <!-- Minimalist journal cover -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M31,24H71C75.4,24 79,27.6 79,32V76C79,80.4 75.4,84 71,84H31C28.8,84 27,82.2 27,80V28C27,25.8 28.8,24 31,24Z" />
+    <!-- Spine accent -->
+    <path
+        android:fillColor="#C7D2FE"
+        android:pathData="M31,24H37V84H31C28.8,84 27,82.2 27,80V28C27,25.8 28.8,24 31,24Z" />
+    <!-- Clean notebook lines -->
+    <path
+        android:fillColor="#4F46E5"
+        android:pathData="M45,42H69C70.1,42 71,42.9 71,44C71,45.1 70.1,46 69,46H45C43.9,46 43,45.1 43,44C43,42.9 43.9,42 45,42Z" />
+    <path
+        android:fillColor="#94A3B8"
+        android:pathData="M45,53H65C66.1,53 67,53.9 67,55C67,56.1 66.1,57 65,57H45C43.9,57 43,56.1 43,55C43,53.9 43.9,53 45,53Z" />
+    <path
+        android:fillColor="#CBD5E1"
+        android:pathData="M45,64H59C60.1,64 61,64.9 61,66C61,67.1 60.1,68 59,68H45C43.9,68 43,67.1 43,66C43,64.9 43.9,64 45,64Z" />
+    <!-- Accent bookmark dot -->
+    <path
+        android:fillColor="#0284C7"
+        android:pathData="M67,31m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0" />
+</vector>

@@ -104,6 +104,7 @@ import com.nazuna.nightbook.review.SummaryScheduler
 import com.nazuna.nightbook.service.NightNotificationListener
 import com.nazuna.nightbook.ui.BeerGold
 import com.nazuna.nightbook.ui.BgObsidian
+import com.nazuna.nightbook.ui.BorderHairline
 import com.nazuna.nightbook.ui.MintStatus
 import com.nazuna.nightbook.ui.NazunaViolet
 import com.nazuna.nightbook.ui.NightBadge
@@ -137,6 +138,8 @@ private enum class SettingsPage(@StringRes val label: Int) {
 @Composable
 internal fun SettingsScreen(
     permissionRefreshTick: Int,
+    darkTheme: Boolean,
+    onDarkThemeChanged: (Boolean) -> Unit,
     onNotify: (String) -> Unit,
     onArtChanged: () -> Unit,
     onOpenScreenshotInbox: () -> Unit,
@@ -322,6 +325,7 @@ internal fun SettingsScreen(
             pendingRestoreUri = null
             if (ok) {
                 plan = prefs.summaryPlan
+                onDarkThemeChanged(prefs.darkThemeEnabled)
                 SummaryScheduler.scheduleNext(appContext)
             }
             onNotify(
@@ -1467,6 +1471,12 @@ internal fun SettingsScreen(
     }
 
     fun LazyListScope.roleSettings() {
+        item(key = "settings-theme-mode") {
+            ThemeModeSettings(darkTheme = darkTheme) { enabled ->
+                onDarkThemeChanged(enabled)
+                onNotify(if (enabled) "已切换为静谧深色主题。" else "已切换为极简浅色主题。")
+            }
+        }
         item(key = "settings-launcher-icon") {
             LauncherIconSettings(permissionRefreshTick, onNotify)
         }
@@ -1474,7 +1484,7 @@ internal fun SettingsScreen(
             CharacterPersonaSettings(persona) {
                 prefs.characterPersona = it
                 persona = prefs.characterPersona
-                onNotify("角色人设已保存。")
+                onNotify("助手设定已保存。")
             }
         }
         item(key = "settings-dual-profile") {
@@ -1502,7 +1512,7 @@ internal fun SettingsScreen(
                 }
             }
             NightCard(Modifier.fillMaxWidth()) {
-                NightSectionHeader("版本与存储", subtitle = "Nightbook $version",
+                NightSectionHeader("版本与存储", subtitle = "日迹手帐 · Nightbook $version (Public)",
                     trailing = { NightBadge(databaseStatus, accent = if (databaseStatus.endsWith("· 可读取")) MintStatus else BeerGold) })
             }
         }
@@ -1877,7 +1887,7 @@ private fun PermissionDivider() {
         modifier = Modifier
             .fillMaxWidth()
             .height(1.dp)
-            .background(Color.White.copy(alpha = 0.06f)),
+            .background(BorderHairline),
     )
 }
 

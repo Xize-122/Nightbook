@@ -77,6 +77,38 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
+internal fun ThemeModeSettings(darkTheme: Boolean, onSelect: (Boolean) -> Unit) {
+    NightCard(Modifier.fillMaxWidth()) {
+        NightSectionHeader("主题外观", subtitle = "默认极简浅色，支持一键切换静谧深色")
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            listOf(false to "☀ 极简浅色", true to "☾ 静谧深色").forEach { (isDark, label) ->
+                val selected = darkTheme == isDark
+                val shape = RoundedCornerShape(12.dp)
+                Surface(
+                    modifier = Modifier.weight(1f).clip(shape).selectable(
+                        selected = selected,
+                        role = Role.RadioButton,
+                        onClick = { if (!selected) onSelect(isDark) },
+                    ),
+                    color = if (selected) NazunaVioletDim else SurfaceElevated,
+                    shape = shape,
+                    border = BorderStroke(1.dp, if (selected) NazunaViolet else BorderHairline),
+                ) {
+                    Text(
+                        text = label,
+                        color = if (selected) NazunaViolet else TextSecondary,
+                        style = MaterialTheme.typography.labelLarge,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun LauncherIconSettings(refreshTick: Int, onNotify: (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -149,22 +181,22 @@ internal fun CharacterPersonaSettings(persona: CharacterPersona, onSave: (Charac
     var constraints by rememberSaveable(persona.constraints) { mutableStateOf(persona.constraints) }
     NightCard(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            NightSectionHeader("角色人设")
-            OutlinedTextField(roleName, { roleName = it.take(40) }, label = { Text("角色称谓") },
-                placeholder = { Text("七草荠") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            NightSectionHeader("助手设定")
+            OutlinedTextField(roleName, { roleName = it.take(40) }, label = { Text("助手称谓") },
+                placeholder = { Text("日迹助手") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(address, { address = it.take(40) }, label = { Text("对你的称呼") },
-                placeholder = { Text("西泽") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(style, { style = it.take(300) }, label = { Text("性格与表达风格") },
+                placeholder = { Text("你") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(style, { style = it.take(300) }, label = { Text("表达风格（可选）") },
                 maxLines = 4, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(constraints, { constraints = it.take(300) }, label = { Text("额外约束") },
+            OutlinedTextField(constraints, { constraints = it.take(300) }, label = { Text("额外约束（可选）") },
                 maxLines = 4, modifier = Modifier.fillMaxWidth())
             Button(
                 onClick = {
-                    onSave(CharacterPersona(roleName.trim().ifEmpty { "七草荠" }, address.trim().ifEmpty { "西泽" },
+                    onSave(CharacterPersona(roleName.trim().ifEmpty { "日迹助手" }, address.trim().ifEmpty { "你" },
                         style.trim(), constraints.trim()))
                 },
                 modifier = Modifier.align(Alignment.End),
-            ) { Text("保存人设") }
+            ) { Text("保存助手设定") }
         }
     }
 }
@@ -186,7 +218,7 @@ internal fun DualProfileSettings(
         NightSectionHeader("双档案", subtitle = "支持编辑条目与优先级权重（高权重优先注入）")
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(side == ProfileSide.USER, { side = ProfileSide.USER }, { Text("用户档案（关于我）") })
-            FilterChip(side == ProfileSide.CHARACTER, { side = ProfileSide.CHARACTER }, { Text("角色档案（关于七草荠）") })
+            FilterChip(side == ProfileSide.CHARACTER, { side = ProfileSide.CHARACTER }, { Text("助手档案（关于助手）") })
         }
         drafts.SaveableStateProvider(side.name) { ProfileEntryForm(dao, side, onNotify) }
         Spacer(Modifier.height(14.dp))
@@ -284,7 +316,7 @@ private fun DualProfileEditDialog(
     val categories = if (entry.profileSide == ProfileSide.USER.name) {
         listOf("偏好", "作息", "消费观", "工作学习", "忌讳")
     } else {
-        listOf("语癖", "共同记忆", "关系设定", "互动边界", "彩蛋")
+        listOf("表达风格", "关注重点", "沟通方式", "互动边界", "其他")
     }
     var category by rememberSaveable(entry.id) { mutableStateOf(entry.category.ifBlank { categories.first() }) }
     var content by rememberSaveable(entry.id) { mutableStateOf(entry.content) }
@@ -331,7 +363,7 @@ private fun DualProfileEditDialog(
 private fun ProfileEntryForm(dao: NightbookDao, side: ProfileSide, onNotify: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     val categories = if (side == ProfileSide.USER) listOf("偏好", "作息", "消费观", "工作学习", "忌讳")
-    else listOf("语癖", "共同记忆", "关系设定", "互动边界", "彩蛋")
+    else listOf("表达风格", "关注重点", "沟通方式", "互动边界", "其他")
     var category by rememberSaveable { mutableStateOf(categories.first()) }
     var weight by rememberSaveable { mutableStateOf(0) }
     var content by rememberSaveable { mutableStateOf("") }

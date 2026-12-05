@@ -61,7 +61,7 @@ object ReviewScheduler {
                         NazunaNotifier.refresh(
                             app,
                             if (table == null) NazunaStatus.ReviewComplete(outcome.totalExpense)
-                            else NazunaStatus.AutoSummary("工作表复盘已保存，可在漫游笔记查看。"),
+                            else NazunaStatus.AutoSummary("工作表复盘已保存，可在「复盘」页查看。"),
                         )
                     }.onFailure {
                         Log.w(TAG, "Unable to show review-complete notification", it)

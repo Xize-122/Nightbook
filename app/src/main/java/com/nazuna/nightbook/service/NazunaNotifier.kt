@@ -35,39 +35,39 @@ sealed class NazunaStatus(
     val fullText: String get() = "$title$body"
 
     data class Standby(val count: Int) : NazunaStatus(false, ID_ONGOING) {
-        override val title: String = "【七草荠正在屋顶吹风】"
-        override val body: String = "今日已盯梢通知 $count 条"
+        override val title: String = "日迹手帐运行中"
+        override val body: String = "今日已监测通知 $count 条"
     }
 
     data class VerificationBlocked(val count: Int) : NazunaStatus(false, ID_ONGOING) {
-        override val title: String = "【七草荠正在清理杂鱼】"
-        override val body: String = "已屏蔽 $count 条敏感验证码，放心没上传"
+        override val title: String = "隐私保护生效中"
+        override val body: String = "已在本机屏蔽 $count 条敏感验证码，未上传"
     }
 
     data class BillCaptured(val amount: Double, val merchant: String) : NazunaStatus(true, ID_BILL) {
-        override val title: String = "【七草荠正在翻你的钱包】"
+        override val title: String = "捕获新账单"
         override val body: String =
-            "刚记下一笔 ¥${formatAmount(amount)}（${safeMerchant(merchant)}），点我确认"
+            "记录一笔 ¥${formatAmount(amount)}（${safeMerchant(merchant)}），点击确认"
     }
 
 
     data object Reviewing : NazunaStatus(false, ID_ONGOING) {
-        override val title: String = "【七草荠正在整理彻夜复盘】"
-        override val body: String = "稍等，马上把明天的待办甩给你..."
+        override val title: String = "正在生成复盘"
+        override val body: String = "正在整理记录与待办建议…"
     }
 
     data class ReviewComplete(val expense: Double) : NazunaStatus(true, ID_REVIEW_COMPLETE) {
-        override val title: String = "【七草荠正在喊你复盘】"
-        override val body: String = "过去24小时花了 ¥${formatAmount(expense)}，快确认明天的待办"
+        override val title: String = "每日复盘已完成"
+        override val body: String = "过去 24 小时支出 ¥${formatAmount(expense)}，点击查看并确认待办"
     }
 
     data class AutoSummary(val summary: String) : NazunaStatus(true, ID_AUTO_SUMMARY) {
-        override val title: String = "【七草荠替你收了这一段】"
+        override val title: String = "阶段复盘已更新"
         override val body: String = summary
             .replace(Regex("\\s+"), " ")
             .trim()
             .take(150)
-            .ifBlank { "这一段没有新的动静，屋顶风很安静。" }
+            .ifBlank { "本时段暂无重要新增事项。" }
     }
 
     data class BudgetWarning(
@@ -76,14 +76,14 @@ sealed class NazunaStatus(
         val budget: Double,
     ) : NazunaStatus(true, ID_BUDGET) {
         override val title: String = if (percent >= 100) {
-            "【七草荠把你的钱包按住了】"
+            "AI 月度预算已达上限"
         } else {
-            "【七草荠瞥了一眼账本】"
+            "AI 月度预算提醒"
         }
         override val body: String = if (percent >= 100) {
-            "AI 预算已经花完：已花 ¥${formatAmount(spent)} / 预算 ¥${formatAmount(budget)}。接下来省着点。"
+            "AI 预算已用完：已花 ¥${formatAmount(spent)} / 预算 ¥${formatAmount(budget)}。"
         } else {
-            "AI 预算用掉 80%：已花 ¥${formatAmount(spent)} / 预算 ¥${formatAmount(budget)}。"
+            "AI 预算已使用 80%：已花 ¥${formatAmount(spent)} / 预算 ¥${formatAmount(budget)}。"
         }
     }
 
@@ -110,7 +110,7 @@ object NazunaNotifier {
     private const val ACTION_QUICK_EXPENSE = "com.nazuna.nightbook.action.QUICK_EXPENSE"
     private const val SCREENSHOT_THUMBNAIL_EDGE = 512
     private const val LARGE_ICON_EDGE = 192
-    private const val ACCENT = 0xFFFF2E93.toInt()
+    private const val ACCENT = 0xFF4F46E5.toInt()
 
     @Volatile
     private var foregroundActive = false
@@ -165,10 +165,10 @@ object NazunaNotifier {
 
         val quiet = NotificationChannel(
             CHANNEL_QUIET,
-            "屋顶夜风（静默保活）",
+            "后台运行状态（静默）",
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "无声音、无震动，只安静显示七草荠今晚的状态"
+            description = "无声音、无震动，仅静默展示日迹手帐的运行状态与快捷入口"
             setSound(null, null)
             enableVibration(false)
             enableLights(false)
@@ -178,10 +178,10 @@ object NazunaNotifier {
 
         val critical = NotificationChannel(
             CHANNEL_CRITICAL,
-            "七草荠的关键提醒",
+            "账单与复盘提醒",
             NotificationManager.IMPORTANCE_HIGH,
         ).apply {
-            description = "用于新账单、截屏识图、预算提醒和复盘完成，允许横幅弹出"
+            description = "用于新账单、截屏识图、预算提醒与复盘完成通知"
             enableVibration(true)
             setShowBadge(true)
             lockscreenVisibility = Notification.VISIBILITY_PRIVATE
@@ -216,7 +216,7 @@ object NazunaNotifier {
             .addAction(
                 Notification.Action.Builder(
                     Icon.createWithResource(context, R.drawable.ic_nazuna_status),
-                    "找她聊聊",
+                    "AI 助手",
                     chatPendingIntent(context),
                 ).build(),
             )
@@ -289,16 +289,16 @@ object NazunaNotifier {
             .setSmallIcon(R.drawable.ic_nazuna_status)
             .setLargeIcon(thumbnail ?: largeAvatar(app))
             .setColor(ACCENT)
-            .setContentTitle("【七草荠看到你截屏了】")
+            .setContentTitle("检测到新截图")
             .setContentText(caption)
             .setStyle(
                 if (thumbnail != null) {
                     Notification.BigPictureStyle()
                         .bigPicture(thumbnail)
-                        .setBigContentTitle("【七草荠看到你截屏了】")
+                        .setBigContentTitle("检测到新截图")
                         .setSummaryText(caption)
                 } else {
-                    Notification.BigTextStyle().bigText("【七草荠看到你截屏了】西沢，这张要识图记账吗？")
+                    Notification.BigTextStyle().bigText("检测到新截图，点击预览或进行识图记账。")
                 },
             )
             .setContentIntent(recognizeIntent)
@@ -487,7 +487,7 @@ object NazunaNotifier {
 
     private fun drawableBitmap(context: Context): Bitmap? {
         return try {
-            val drawable = context.getDrawable(R.drawable.avatar_nazuna) ?: return null
+            val drawable = context.getDrawable(R.drawable.ic_assistant_avatar) ?: return null
             val bitmap = Bitmap.createBitmap(LARGE_ICON_EDGE, LARGE_ICON_EDGE, Bitmap.Config.ARGB_8888)
             Canvas(bitmap).also {
                 drawable.setBounds(0, 0, LARGE_ICON_EDGE, LARGE_ICON_EDGE)

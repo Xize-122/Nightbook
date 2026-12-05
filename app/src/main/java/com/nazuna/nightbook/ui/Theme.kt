@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,8 +26,14 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,135 +52,213 @@ import coil.request.ImageRequest
 import com.nazuna.nightbook.data.AppPrefs
 import com.nazuna.nightbook.data.ImageSlot
 
-// Call of the Night (よふかしのうた) Nocturnal Neon Palette
-internal val BgObsidian = Color(0xFF060812)
-internal val BgNightDeep = Color(0xFF0D1124)
-internal val SurfaceNight = Color(0xFF12172B)
-internal val SurfaceElevated = Color(0xFF1A223D)
-internal val BorderHairline = Color(0xFF2E3860)
-internal val NazunaViolet = Color(0xFFC490FF)
-internal val NazunaVioletDim = Color(0xFF332559)
-internal val NeonRose = Color(0xFFFF5E9C)
-internal val VendingCyan = Color(0xFF56E3F6)
-internal val BeerGold = Color(0xFFFBBF49)
-internal val MintStatus = Color(0xFF4ADE80)
-internal val DangerCrimson = Color(0xFFFB7185)
-internal val TextPrimary = Color(0xFFF5F6FC)
-internal val TextSecondary = Color(0xFFAAB4D4)
-internal val TextMuted = Color(0xFF6E7AA0)
+internal data class NightbookPalette(
+    val isDark: Boolean,
+    val bgCanvas: Color,
+    val bgDeep: Color,
+    val surfaceCard: Color,
+    val surfaceElevated: Color,
+    val borderHairline: Color,
+    val primary: Color,
+    val primaryContainer: Color,
+    val secondary: Color,
+    val info: Color,
+    val amber: Color,
+    val success: Color,
+    val danger: Color,
+    val textPrimary: Color,
+    val textSecondary: Color,
+    val textMuted: Color,
+    val onAccent: Color,
+)
+
+private val LightMinimalPalette = NightbookPalette(
+    isDark = false,
+    bgCanvas = Color(0xFFF6F7FA),
+    bgDeep = Color(0xFFEEF1F6),
+    surfaceCard = Color(0xFFFFFFFF),
+    surfaceElevated = Color(0xFFF1F4F9),
+    borderHairline = Color(0xFFE2E8F0),
+    primary = Color(0xFF4F46E5),
+    primaryContainer = Color(0xFFE0E7FF),
+    secondary = Color(0xFFE11D48),
+    info = Color(0xFF0284C7),
+    amber = Color(0xFFD97706),
+    success = Color(0xFF059669),
+    danger = Color(0xFFDC2626),
+    textPrimary = Color(0xFF0F172A),
+    textSecondary = Color(0xFF475569),
+    textMuted = Color(0xFF64748B),
+    onAccent = Color(0xFFFFFFFF),
+)
+
+private val DarkMinimalPalette = NightbookPalette(
+    isDark = true,
+    bgCanvas = Color(0xFF0F1219),
+    bgDeep = Color(0xFF151923),
+    surfaceCard = Color(0xFF191F2C),
+    surfaceElevated = Color(0xFF222938),
+    borderHairline = Color(0xFF2E374A),
+    primary = Color(0xFF818CF8),
+    primaryContainer = Color(0xFF262D52),
+    secondary = Color(0xFFFB7185),
+    info = Color(0xFF38BDF8),
+    amber = Color(0xFFFBBF24),
+    success = Color(0xFF34D399),
+    danger = Color(0xFFF87171),
+    textPrimary = Color(0xFFF1F5F9),
+    textSecondary = Color(0xFF94A3B8),
+    textMuted = Color(0xFF64748B),
+    onAccent = Color(0xFF0F172A),
+)
+
+internal var activeNightbookPalette by mutableStateOf(LightMinimalPalette)
+internal val LocalNightbookDarkTheme = compositionLocalOf { false }
+
+// Reactive design tokens backed by the active Light/Dark palette
+internal val BgObsidian: Color get() = activeNightbookPalette.bgCanvas
+internal val BgNightDeep: Color get() = activeNightbookPalette.bgDeep
+internal val SurfaceNight: Color get() = activeNightbookPalette.surfaceCard
+internal val SurfaceElevated: Color get() = activeNightbookPalette.surfaceElevated
+internal val BorderHairline: Color get() = activeNightbookPalette.borderHairline
+internal val NazunaViolet: Color get() = activeNightbookPalette.primary
+internal val NazunaVioletDim: Color get() = activeNightbookPalette.primaryContainer
+internal val NeonRose: Color get() = activeNightbookPalette.secondary
+internal val VendingCyan: Color get() = activeNightbookPalette.info
+internal val BeerGold: Color get() = activeNightbookPalette.amber
+internal val MintStatus: Color get() = activeNightbookPalette.success
+internal val DangerCrimson: Color get() = activeNightbookPalette.danger
+internal val TextPrimary: Color get() = activeNightbookPalette.textPrimary
+internal val TextSecondary: Color get() = activeNightbookPalette.textSecondary
+internal val TextMuted: Color get() = activeNightbookPalette.textMuted
+internal val OnAccent: Color get() = activeNightbookPalette.onAccent
 
 object NightInk {
-    val midnight = BgObsidian
-    val card = SurfaceNight
-    val rose = NeonRose
-    val cyan = VendingCyan
-    val work = NazunaViolet
-    val life = NeonRose
-    val text = TextPrimary
-    val muted = TextSecondary
-    val warning = DangerCrimson
-    val healthy = MintStatus
+    val midnight: Color get() = BgObsidian
+    val card: Color get() = SurfaceNight
+    val rose: Color get() = NeonRose
+    val cyan: Color get() = VendingCyan
+    val work: Color get() = NazunaViolet
+    val life: Color get() = NeonRose
+    val text: Color get() = TextPrimary
+    val muted: Color get() = TextSecondary
+    val warning: Color get() = DangerCrimson
+    val healthy: Color get() = MintStatus
 }
 
-private val NightColors = darkColorScheme(
-    primary = NazunaViolet, onPrimary = BgObsidian,
-    primaryContainer = NazunaVioletDim, onPrimaryContainer = TextPrimary,
-    secondary = NeonRose, onSecondary = BgObsidian,
-    secondaryContainer = SurfaceElevated, onSecondaryContainer = NeonRose,
-    tertiary = BeerGold, onTertiary = BgObsidian,
-    background = BgObsidian, onBackground = TextPrimary,
-    surface = SurfaceNight, onSurface = TextPrimary,
-    surfaceVariant = SurfaceElevated, onSurfaceVariant = TextSecondary,
-    surfaceTint = NazunaViolet,
-    inverseSurface = TextPrimary, inverseOnSurface = BgObsidian, inversePrimary = NazunaVioletDim,
-    outline = TextMuted, outlineVariant = BorderHairline,
-    error = DangerCrimson, onError = BgObsidian,
-    scrim = BgObsidian,
+private val LightColors = lightColorScheme(
+    primary = LightMinimalPalette.primary, onPrimary = Color.White,
+    primaryContainer = LightMinimalPalette.primaryContainer, onPrimaryContainer = Color(0xFF1E1B4B),
+    secondary = LightMinimalPalette.info, onSecondary = Color.White,
+    secondaryContainer = Color(0xFFE0F2FE), onSecondaryContainer = Color(0xFF0C4A6E),
+    tertiary = LightMinimalPalette.amber, onTertiary = Color.White,
+    background = LightMinimalPalette.bgCanvas, onBackground = LightMinimalPalette.textPrimary,
+    surface = LightMinimalPalette.surfaceCard, onSurface = LightMinimalPalette.textPrimary,
+    surfaceVariant = LightMinimalPalette.surfaceElevated, onSurfaceVariant = LightMinimalPalette.textSecondary,
+    surfaceTint = LightMinimalPalette.primary,
+    inverseSurface = Color(0xFF0F172A), inverseOnSurface = Color(0xFFF8FAFC), inversePrimary = Color(0xFFA5B4FC),
+    outline = LightMinimalPalette.textMuted, outlineVariant = LightMinimalPalette.borderHairline,
+    error = LightMinimalPalette.danger, onError = Color.White,
+    scrim = Color(0xFF0F172A),
+)
+
+private val DarkColors = darkColorScheme(
+    primary = DarkMinimalPalette.primary, onPrimary = Color(0xFF0F172A),
+    primaryContainer = DarkMinimalPalette.primaryContainer, onPrimaryContainer = Color(0xFFE0E7FF),
+    secondary = DarkMinimalPalette.info, onSecondary = Color(0xFF0F172A),
+    secondaryContainer = Color(0xFF1E293B), onSecondaryContainer = DarkMinimalPalette.info,
+    tertiary = DarkMinimalPalette.amber, onTertiary = Color(0xFF0F172A),
+    background = DarkMinimalPalette.bgCanvas, onBackground = DarkMinimalPalette.textPrimary,
+    surface = DarkMinimalPalette.surfaceCard, onSurface = DarkMinimalPalette.textPrimary,
+    surfaceVariant = DarkMinimalPalette.surfaceElevated, onSurfaceVariant = DarkMinimalPalette.textSecondary,
+    surfaceTint = DarkMinimalPalette.primary,
+    inverseSurface = DarkMinimalPalette.textPrimary, inverseOnSurface = DarkMinimalPalette.bgCanvas,
+    inversePrimary = DarkMinimalPalette.primaryContainer,
+    outline = DarkMinimalPalette.textMuted, outlineVariant = DarkMinimalPalette.borderHairline,
+    error = DarkMinimalPalette.danger, onError = Color(0xFF0F172A),
+    scrim = Color(0xFF000000),
 )
 
 @Composable
-fun NightbookTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = NightColors,
-        shapes = Shapes(
-            extraSmall = RoundedCornerShape(10.dp),
-            small = RoundedCornerShape(14.dp),
-            medium = RoundedCornerShape(18.dp),
-            large = RoundedCornerShape(20.dp),
-            extraLarge = RoundedCornerShape(26.dp),
-        ),
-        content = content,
-    )
+fun NightbookTheme(
+    darkTheme: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    val target = if (darkTheme) DarkMinimalPalette else LightMinimalPalette
+    if (activeNightbookPalette != target) {
+        activeNightbookPalette = target
+    }
+    CompositionLocalProvider(LocalNightbookDarkTheme provides darkTheme) {
+        MaterialTheme(
+            colorScheme = if (darkTheme) DarkColors else LightColors,
+            shapes = Shapes(
+                extraSmall = RoundedCornerShape(10.dp),
+                small = RoundedCornerShape(14.dp),
+                medium = RoundedCornerShape(16.dp),
+                large = RoundedCornerShape(20.dp),
+                extraLarge = RoundedCornerShape(24.dp),
+            ),
+            content = content,
+        )
+    }
 }
 
 /**
- * Call of the Night atmospheric layer painted over the vending-machine wallpaper:
- * adds a dark nocturnal scrim, subtle moonlight halo, violet/cyan city neon bloom,
- * and scattered anime starlight glints while keeping text contrast crisp.
+ * Clean minimalist ambient canvas layer. Adds a very subtle top wash while preserving
+ * effortless readability in both Light and Dark themes.
  */
 @Composable
-internal fun MidnightSkyBackdrop(modifier: Modifier = Modifier) {
+internal fun MidnightSkyBackdrop(
+    modifier: Modifier = Modifier,
+    hasCustomWallpaper: Boolean = false,
+) {
+    val dark = LocalNightbookDarkTheme.current
+    val canvasColor = BgObsidian
+    val accentColor = NazunaViolet
+    val infoColor = VendingCyan
     Canvas(modifier = modifier.fillMaxSize()) {
-        // Deep nocturnal vertical vignette so content always pops over wallpaper
-        drawRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(
-                    BgObsidian.copy(alpha = 0.72f),
-                    BgNightDeep.copy(alpha = 0.56f),
-                    BgObsidian.copy(alpha = 0.86f),
+        if (hasCustomWallpaper) {
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = if (dark) {
+                        listOf(
+                            canvasColor.copy(alpha = 0.78f),
+                            canvasColor.copy(alpha = 0.68f),
+                            canvasColor.copy(alpha = 0.88f),
+                        )
+                    } else {
+                        listOf(
+                            canvasColor.copy(alpha = 0.86f),
+                            canvasColor.copy(alpha = 0.78f),
+                            canvasColor.copy(alpha = 0.90f),
+                        )
+                    },
                 ),
-            ),
-        )
-        // Upper-right neon violet moonlight bloom
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    NazunaViolet.copy(alpha = 0.17f),
-                    NeonRose.copy(alpha = 0.06f),
-                    Color.Transparent,
-                ),
-                center = Offset(size.width * 0.86f, size.height * 0.10f),
-                radius = size.width * 0.65f,
-            ),
-            radius = size.width * 0.65f,
-            center = Offset(size.width * 0.86f, size.height * 0.10f),
-        )
-        // Lower-left cold vending machine cyan ambient glow
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    VendingCyan.copy(alpha = 0.11f),
-                    Color.Transparent,
-                ),
-                center = Offset(size.width * 0.12f, size.height * 0.78f),
-                radius = size.width * 0.58f,
-            ),
-            radius = size.width * 0.58f,
-            center = Offset(size.width * 0.12f, size.height * 0.78f),
-        )
-        // Delicate anime starlight points
-        val stars = listOf(
-            Triple(0.11f, 0.08f, 2.2f),
-            Triple(0.24f, 0.14f, 1.5f),
-            Triple(0.39f, 0.06f, 2.0f),
-            Triple(0.58f, 0.11f, 1.4f),
-            Triple(0.73f, 0.07f, 2.4f),
-            Triple(0.91f, 0.19f, 1.8f),
-            Triple(0.16f, 0.27f, 1.3f),
-            Triple(0.84f, 0.31f, 1.5f),
-            Triple(0.08f, 0.45f, 1.6f),
-            Triple(0.93f, 0.52f, 1.8f),
-        )
-        stars.forEachIndexed { idx, (fx, fy, r) ->
-            val tint = when (idx % 3) {
-                0 -> Color.White.copy(alpha = 0.42f)
-                1 -> NazunaViolet.copy(alpha = 0.48f)
-                else -> VendingCyan.copy(alpha = 0.40f)
-            }
+            )
+        } else {
             drawCircle(
-                color = tint,
-                radius = r * density,
-                center = Offset(size.width * fx, size.height * fy),
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        accentColor.copy(alpha = if (dark) 0.08f else 0.06f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.85f, size.height * 0.06f),
+                    radius = size.width * 0.65f,
+                ),
+                radius = size.width * 0.65f,
+                center = Offset(size.width * 0.85f, size.height * 0.06f),
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        infoColor.copy(alpha = if (dark) 0.05f else 0.04f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.12f, size.height * 0.82f),
+                    radius = size.width * 0.55f,
+                ),
+                radius = size.width * 0.55f,
+                center = Offset(size.width * 0.12f, size.height * 0.82f),
             )
         }
     }
@@ -184,28 +267,20 @@ internal fun MidnightSkyBackdrop(modifier: Modifier = Modifier) {
 @Composable
 internal fun NightCard(
     modifier: Modifier = Modifier,
-    color: Color = SurfaceNight.copy(alpha = 0.88f),
+    color: Color = SurfaceNight,
     borderColor: Color = BorderHairline,
     accentStrip: Color? = null,
     contentPadding: PaddingValues = PaddingValues(16.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val shape = RoundedCornerShape(18.dp)
-    val luminousBorder = remember(borderColor, accentStrip) {
-        val topAccent = accentStrip ?: borderColor
-        Brush.linearGradient(
-            colors = listOf(
-                topAccent.copy(alpha = if (accentStrip != null) 0.58f else 0.78f),
-                borderColor.copy(alpha = 0.42f),
-                NazunaViolet.copy(alpha = 0.22f),
-            ),
-        )
-    }
+    val dark = LocalNightbookDarkTheme.current
+    val shape = RoundedCornerShape(16.dp)
     Surface(
         modifier = modifier,
         color = color,
         shape = shape,
-        border = BorderStroke(1.dp, luminousBorder),
+        shadowElevation = if (dark) 0.dp else 1.5.dp,
+        border = BorderStroke(1.dp, borderColor),
     ) {
         if (accentStrip != null) {
             Row(modifier = Modifier.height(IntrinsicSize.Min)) {
@@ -213,11 +288,7 @@ internal fun NightCard(
                     modifier = Modifier
                         .width(3.5.dp)
                         .fillMaxHeight()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(accentStrip, accentStrip.copy(alpha = 0.25f)),
-                            ),
-                        ),
+                        .background(accentStrip.copy(alpha = if (dark) 0.85f else 0.9f)),
                 )
                 Column(
                     modifier = Modifier
@@ -248,23 +319,19 @@ internal fun NightSectionHeader(
     ) {
         Box(
             modifier = Modifier
-                .width(3.5.dp)
-                .height(if (!subtitle.isNullOrBlank() || !kicker.isNullOrBlank()) 24.dp else 17.dp)
+                .width(3.dp)
+                .height(if (!subtitle.isNullOrBlank() || !kicker.isNullOrBlank()) 22.dp else 16.dp)
                 .clip(RoundedCornerShape(50))
-                .background(
-                    Brush.verticalGradient(
-                        listOf(accent, accent.copy(alpha = 0.35f)),
-                    ),
-                ),
+                .background(accent),
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (!kicker.isNullOrBlank()) {
                 Text(
                     text = kicker,
-                    color = accent.copy(alpha = 0.85f),
+                    color = accent,
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontSize = 10.sp,
-                        letterSpacing = 1.4.sp,
+                        letterSpacing = 0.8.sp,
                         fontWeight = FontWeight.SemiBold,
                     ),
                 )
@@ -289,18 +356,19 @@ internal fun NightSectionHeader(
 
 @Composable
 internal fun NightBadge(label: String, modifier: Modifier = Modifier, accent: Color = NazunaViolet) {
+    val dark = LocalNightbookDarkTheme.current
     val shape = RoundedCornerShape(50)
     Surface(
-        modifier = modifier.border(0.8.dp, accent.copy(alpha = 0.42f), shape),
+        modifier = modifier.border(0.8.dp, accent.copy(alpha = if (dark) 0.36f else 0.24f), shape),
         shape = shape,
-        color = accent.copy(alpha = 0.14f),
+        color = accent.copy(alpha = if (dark) 0.16f else 0.10f),
         contentColor = accent,
     ) {
         Text(
             text = label,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Medium,
         )
     }
 }
@@ -312,17 +380,13 @@ internal fun NightTabs(
     onSelected: (Int) -> Unit,
     accent: Color = NazunaViolet,
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val dark = LocalNightbookDarkTheme.current
+    val shape = RoundedCornerShape(14.dp)
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = shape,
-        color = SurfaceNight.copy(alpha = 0.86f),
-        border = BorderStroke(
-            1.dp,
-            Brush.horizontalGradient(
-                listOf(accent.copy(alpha = 0.42f), BorderHairline, NazunaViolet.copy(alpha = 0.35f)),
-            ),
-        ),
+        color = if (dark) SurfaceElevated else BgNightDeep,
+        border = BorderStroke(1.dp, BorderHairline),
     ) {
         Row(
             modifier = Modifier
@@ -332,26 +396,24 @@ internal fun NightTabs(
         ) {
             labels.forEachIndexed { index, label ->
                 val active = index == selected
-                val pillShape = RoundedCornerShape(12.dp)
+                val pillShape = RoundedCornerShape(10.dp)
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .clip(pillShape)
                         .background(
                             if (active) {
-                                Brush.horizontalGradient(
-                                    listOf(accent.copy(alpha = 0.24f), accent.copy(alpha = 0.12f)),
-                                )
+                                if (dark) SurfaceNight else Color.White
                             } else {
-                                Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
+                                Color.Transparent
                             },
                         )
                         .then(
-                            if (active) Modifier.border(0.8.dp, accent.copy(alpha = 0.5f), pillShape)
+                            if (active) Modifier.border(0.8.dp, BorderHairline, pillShape)
                             else Modifier,
                         )
                         .selectable(selected = active, role = Role.Tab, onClick = { onSelected(index) })
-                        .padding(horizontal = 6.dp, vertical = 10.dp),
+                        .padding(horizontal = 6.dp, vertical = 9.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -368,8 +430,7 @@ internal fun NightTabs(
 }
 
 /**
- * A local gallery replacement when present, otherwise the bundled artwork. The [revision]
- * argument is intentionally part of the cache key so a just-picked image renders immediately.
+ * A local gallery replacement when present, otherwise the bundled minimalist vector artwork.
  */
 @Composable
 internal fun NightbookSlotImage(

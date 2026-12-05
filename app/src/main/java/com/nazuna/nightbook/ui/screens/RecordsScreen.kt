@@ -57,6 +57,7 @@ import com.nazuna.nightbook.ui.rememberLocalClock
 import com.nazuna.nightbook.data.TransactionEntity
 import com.nazuna.nightbook.data.displayTitle
 import com.nazuna.nightbook.ui.BeerGold
+import com.nazuna.nightbook.ui.BgNightDeep
 import com.nazuna.nightbook.ui.MintStatus
 import com.nazuna.nightbook.ui.NazunaViolet
 import com.nazuna.nightbook.ui.NeonRose
@@ -472,7 +473,6 @@ private fun MonthOverview(
     val unrecovered = Ledger.yuan((totals.receivable - totals.recovered).coerceAtLeast(0L))
     val recovered = Ledger.yuan(totals.recovered)
     val income = Ledger.yuan(totals.income)
-    val portraitRes = if (totals.expense > 0L) R.drawable.nazuna_face_smug else R.drawable.nazuna_face_blush
     NightCard(accentStrip = BeerGold) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -482,11 +482,11 @@ private fun MonthOverview(
                 Text("‹", color = BeerGold, style = MaterialTheme.typography.headlineSmall)
             }
             Text(
-                text = stringResource(R.string.records_month_label, month.year, month.monthValue) + " · 深夜售货机",
-                color = BeerGold,
+                text = stringResource(R.string.records_month_label, month.year, month.monthValue) + " · 收支概览",
+                color = NightInk.text,
                 style = MaterialTheme.typography.titleSmall.copy(
-                    letterSpacing = 0.6.sp,
-                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.4.sp,
+                    fontWeight = FontWeight.SemiBold,
                     fontFeatureSettings = "tnum",
                 ),
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -522,19 +522,13 @@ private fun MonthOverview(
                     ),
                 )
             }
-            Image(
-                painter = painterResource(portraitRes),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(58.dp)
-                    .clip(CircleShape)
-                    .background(NightInk.midnight)
-                    .border(1.5.dp, BeerGold.copy(alpha = 0.65f), CircleShape),
+            NightBadge(
+                label = stringResource(R.string.records_confirmed_count, confirmed.size),
+                accent = BeerGold,
             )
         }
         Spacer(Modifier.height(10.dp))
-        // Proportional neon bar: Personal vs Receivable vs Recovered
+        // Proportional bar: Personal vs Receivable vs Recovered
         val barTotal = (totals.personal + (totals.receivable - totals.recovered).coerceAtLeast(0L) + totals.recovered)
             .coerceAtLeast(1L)
         Row(
@@ -542,7 +536,7 @@ private fun MonthOverview(
                 .fillMaxWidth()
                 .height(8.dp)
                 .clip(RoundedCornerShape(50))
-                .background(NightInk.midnight.copy(alpha = 0.7f)),
+                .background(BgNightDeep),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             if (totals.personal > 0L) {

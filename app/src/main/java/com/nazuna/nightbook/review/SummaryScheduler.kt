@@ -269,7 +269,7 @@ object SummaryScheduler {
                 if (contiguous && zone == ZoneId.systemDefault()) prefs.advanceSummaryCursor(plan, end.toEpochMilli())
             }
             if (saved > 0) {
-                NazunaNotifier.refresh(app, NazunaStatus.AutoSummary("已保存 ${saved} 份总结，可在漫游笔记查看。"))
+                NazunaNotifier.refresh(app, NazunaStatus.AutoSummary("已保存 ${saved} 份总结，可在「复盘」页查看。"))
             }
         } finally {
             withContext(NonCancellable) { scheduleAlarm(app, traceId = traceId) }

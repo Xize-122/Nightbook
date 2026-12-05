@@ -1,7 +1,14 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("com.google.devtools.ksp")
+}
+
+val localProps = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.isFile) file.inputStream().use(::load)
 }
 
 android {
@@ -9,12 +16,35 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.nazuna.nightbook"
+        applicationId = "com.nightbook.journal"
         minSdk = 26
         targetSdk = 34
         versionCode = 22
         versionName = "0.5.1.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        val storePath = localProps.getProperty("NIGHTBOOK_PUBLIC_STORE_FILE")
+            ?: System.getenv("NIGHTBOOK_PUBLIC_STORE_FILE")
+        if (!storePath.isNullOrBlank() && file(storePath).isFile) {
+            create("release") {
+                storeFile = file(storePath)
+                storePassword = localProps.getProperty("NIGHTBOOK_PUBLIC_STORE_PASSWORD")
+                    ?: System.getenv("NIGHTBOOK_PUBLIC_STORE_PASSWORD") ?: ""
+                keyAlias = localProps.getProperty("NIGHTBOOK_PUBLIC_KEY_ALIAS")
+                    ?: System.getenv("NIGHTBOOK_PUBLIC_KEY_ALIAS") ?: ""
+                keyPassword = localProps.getProperty("NIGHTBOOK_PUBLIC_KEY_PASSWORD")
+                    ?: System.getenv("NIGHTBOOK_PUBLIC_KEY_PASSWORD") ?: ""
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfigs.findByName("release")?.let { signingConfig = it }
+        }
     }
 
     sourceSets.getByName("androidTest").assets.srcDir("schemas")

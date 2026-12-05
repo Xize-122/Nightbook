@@ -427,31 +427,30 @@ internal fun NazunaChatScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(NightInk.midnight.copy(alpha = 0.72f))
             .imePadding(),
     ) {
         val persona = prefs.characterPersona
-        val headerPortrait = if (sending) R.drawable.nazuna_face_smug else R.drawable.avatar_nazuna
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Image(
-                    painter = painterResource(headerPortrait),
+                com.nazuna.nightbook.ui.NightbookSlotImage(
+                    slot = com.nazuna.nightbook.data.ImageSlot.AVATAR,
+                    prefs = prefs,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(38.dp)
                         .clip(CircleShape)
-                        .border(1.5.dp, NeonRose.copy(alpha = 0.7f), CircleShape),
+                        .border(1.dp, com.nazuna.nightbook.ui.BorderHairline, CircleShape),
                 )
                 NightSectionHeader(
                     title = persona.name,
-                    subtitle = if (isToday) (if (sending) "正在屋顶组织措辞…" else "天台在线 · 随时开聊")
+                    subtitle = if (isToday) (if (sending) "正在思考回复…" else "在线 · 随时对话")
                     else stringResource(R.string.chat_history_subtitle, formatChatDate(selectedDate)),
-                    accent = NeonRose,
+                    accent = NazunaViolet,
                     modifier = Modifier.weight(1f),
                     trailing = {
                         TextButton(onClick = {
@@ -495,19 +494,20 @@ internal fun NazunaChatScreen(
                 ) {
                     if (messages.isEmpty()) {
                         item(key = "chat-greeting") {
-                            NightCard(accentStrip = NeonRose) {
+                            NightCard(accentStrip = NazunaViolet) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    Image(
-                                        painter = painterResource(R.drawable.nazuna_face_blush),
+                                    com.nazuna.nightbook.ui.NightbookSlotImage(
+                                        slot = com.nazuna.nightbook.data.ImageSlot.AVATAR,
+                                        prefs = prefs,
                                         contentDescription = null,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier
-                                            .size(54.dp)
+                                            .size(46.dp)
                                             .clip(CircleShape)
-                                            .border(1.2.dp, NeonRose.copy(alpha = 0.65f), CircleShape),
+                                            .border(1.dp, com.nazuna.nightbook.ui.BorderHairline, CircleShape),
                                     )
                                     Text(
                                         text = stringResource(R.string.ai_chat_greeting, persona.userAddress),
@@ -806,30 +806,30 @@ private fun ChatBubble(
     ) {
         if (!fromUser) {
             Image(
-                painter = painterResource(R.drawable.avatar_nazuna),
+                painter = painterResource(R.drawable.ic_assistant_avatar),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .padding(end = 7.dp, bottom = 2.dp)
                     .size(28.dp)
                     .clip(CircleShape)
-                    .border(1.dp, NazunaViolet.copy(alpha = 0.65f), CircleShape),
+                    .border(1.dp, com.nazuna.nightbook.ui.BorderHairline, CircleShape),
             )
         }
         Surface(
             modifier = Modifier.widthIn(max = 310.dp),
             shape = bubbleShape,
             color = if (fromUser) {
-                NeonRose.copy(alpha = 0.22f)
+                NazunaViolet.copy(alpha = 0.14f)
             } else {
-                NightInk.card.copy(alpha = 0.92f)
+                NightInk.card
             },
             border = BorderStroke(
-                0.9.dp,
+                1.dp,
                 if (fromUser) {
-                    Brush.horizontalGradient(listOf(NeonRose.copy(alpha = 0.55f), NazunaViolet.copy(alpha = 0.4f)))
+                    NazunaViolet.copy(alpha = 0.30f)
                 } else {
-                    Brush.horizontalGradient(listOf(NazunaViolet.copy(alpha = 0.55f), VendingCyan.copy(alpha = 0.28f)))
+                    com.nazuna.nightbook.ui.BorderHairline
                 },
             ),
         ) {
@@ -837,11 +837,11 @@ private fun ChatBubble(
                 if (!fromUser) {
                     Text(
                         text = speakerName,
-                        color = NeonRose,
+                        color = NazunaViolet,
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.6.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.4.sp,
                         ),
                     )
                     Spacer(Modifier.height(3.dp))

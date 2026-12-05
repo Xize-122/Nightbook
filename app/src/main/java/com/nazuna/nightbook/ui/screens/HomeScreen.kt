@@ -88,6 +88,7 @@ import com.nazuna.nightbook.review.PhoneStatsCollector
 import com.nazuna.nightbook.ui.BeerGold
 import com.nazuna.nightbook.ui.BgNightDeep
 import com.nazuna.nightbook.ui.BgObsidian
+import com.nazuna.nightbook.ui.BorderHairline
 import com.nazuna.nightbook.ui.NazunaViolet
 import com.nazuna.nightbook.ui.NeonRose
 import com.nazuna.nightbook.ui.NightBadge
@@ -485,169 +486,84 @@ private fun CharacterHero(
     bubbleText: String,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(24.dp)
-    val hasCustomAvatar = remember(prefs) { prefs.hasCustomImage(ImageSlot.AVATAR) }
     val hour = LocalTime.now().hour
-    val moodLabel = when (hour) {
-        in 0..4 -> "☽ 深夜天台守夜中"
-        in 5..11 -> "✦ 刚睡醒的吸血鬼"
-        in 12..18 -> "◇ 躲在阴影里待机"
-        else -> "☽ 霓虹夜游时间"
+    val periodLabel = when (hour) {
+        in 0..5 -> "夜间护眼"
+        in 6..11 -> "晨间概览"
+        in 12..17 -> "午间专注"
+        else -> "晚间复盘"
     }
-    Surface(
+    val todayLabel = remember {
+        LocalDate.now().format(DateTimeFormatter.ofPattern("M月d日 · EEEE", Locale.SIMPLIFIED_CHINESE))
+    }
+    NightCard(
         modifier = Modifier
             .fillMaxWidth()
-            .height(214.dp)
-            .clip(shape)
             .clickable(onClick = onClick),
-        shape = shape,
-        color = BgNightDeep.copy(alpha = 0.92f),
-        border = BorderStroke(
-            1.2.dp,
-            Brush.linearGradient(
-                listOf(
-                    NeonRose.copy(alpha = 0.72f),
-                    NazunaViolet.copy(alpha = 0.62f),
-                    VendingCyan.copy(alpha = 0.55f),
-                ),
-            ),
-        ),
+        accentStrip = NazunaViolet,
+        contentPadding = PaddingValues(16.dp),
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            // Anime nocturnal moonlight & neon aura backdrop
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                drawRect(
-                    brush = Brush.horizontalGradient(
-                        listOf(
-                            BgObsidian.copy(alpha = 0.94f),
-                            Color(0xFF1A1538).copy(alpha = 0.86f),
-                            Color(0xFF281642).copy(alpha = 0.78f),
-                        ),
-                    ),
-                )
-                // Glowing full moon behind Nazuna
-                val moonCenter = Offset(size.width * 0.78f, size.height * 0.42f)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            NazunaViolet.copy(alpha = 0.44f),
-                            NeonRose.copy(alpha = 0.18f),
-                            Color.Transparent,
-                        ),
-                        center = moonCenter,
-                        radius = size.height * 0.72f,
-                    ),
-                    radius = size.height * 0.72f,
-                    center = moonCenter,
-                )
-                drawCircle(
-                    color = Color(0xFFEDE2FF).copy(alpha = 0.16f),
-                    radius = size.height * 0.30f,
-                    center = moonCenter,
-                )
-                // Starlight glints
-                listOf(
-                    Offset(size.width * 0.56f, size.height * 0.18f),
-                    Offset(size.width * 0.65f, size.height * 0.12f),
-                    Offset(size.width * 0.91f, size.height * 0.22f),
-                    Offset(size.width * 0.52f, size.height * 0.78f),
-                ).forEachIndexed { idx, pt ->
-                    drawCircle(
-                        color = if (idx % 2 == 0) VendingCyan.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.55f),
-                        radius = (if (idx == 0) 2.6f else 1.7f) * density,
-                        center = pt,
-                    )
-                }
-            }
-
-            // Standing official Nazuna visual (or custom avatar if user explicitly replaced it)
-            if (!hasCustomAvatar) {
-                Image(
-                    painter = painterResource(R.drawable.nazuna_stand),
-                    contentDescription = stringResource(R.string.avatar_description),
-                    contentScale = ContentScale.Crop,
-                    alignment = Alignment.TopCenter,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .width(150.dp)
-                        .fillMaxHeight()
-                        .padding(top = 6.dp, end = 2.dp),
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = 14.dp)
-                        .size(110.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .border(1.5.dp, NeonRose.copy(alpha = 0.7f), RoundedCornerShape(20.dp)),
-                ) {
-                    NightbookSlotImage(
-                        slot = ImageSlot.AVATAR,
-                        prefs = prefs,
-                        contentDescription = stringResource(R.string.avatar_description),
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop,
-                    )
-                }
-            }
-
-            // Left Visual-Novel dialogue overlay
-            Column(
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            NightbookSlotImage(
+                slot = ImageSlot.AVATAR,
+                prefs = prefs,
+                contentDescription = stringResource(R.string.avatar_description),
                 modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .fillMaxWidth(if (hasCustomAvatar) 0.64f else 0.63f)
-                    .fillMaxHeight()
-                    .padding(start = 15.dp, top = 14.dp, bottom = 13.dp, end = 6.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    NightBadge(label = moodLabel, accent = VendingCyan)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .background(NeonRose, CircleShape),
-                        )
-                        Text(
-                            text = prefs.characterPersona.name,
-                            color = NightInk.text,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-
-                // VN dialogue box
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(BgObsidian.copy(alpha = 0.72f))
-                        .border(0.8.dp, NeonRose.copy(alpha = 0.38f), RoundedCornerShape(14.dp))
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                ) {
-                    Text(
-                        text = bubbleText,
-                        color = NightInk.text,
-                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .border(1.dp, BorderHairline, CircleShape),
+                contentScale = ContentScale.Crop,
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "去天台聊两句 ›",
-                    color = NeonRose,
-                    style = MaterialTheme.typography.labelMedium,
+                    text = prefs.characterPersona.name,
+                    color = NightInk.text,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = todayLabel,
+                    color = NightInk.muted,
+                    style = MaterialTheme.typography.labelSmall,
                 )
             }
+            NightBadge(label = periodLabel, accent = VendingCyan)
+        }
+        Spacer(Modifier.height(12.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(SurfaceElevated)
+                .border(0.8.dp, BorderHairline, RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            Text(
+                text = bubbleText,
+                color = NightInk.text,
+                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "进入智能助手 ›",
+                color = NazunaViolet,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
     }
 }

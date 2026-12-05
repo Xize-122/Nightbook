@@ -70,17 +70,19 @@ class Version050Test {
     }
 
     @Test
-    fun reviewPromptKeepsGreetingAndSubtleNazunaToneWithoutContradiction() {
+    fun reviewPromptKeepsGreetingAndNeutralAssistantToneWithoutContradiction() {
         val prompt = NazunaPrompts.buildSystemPrompt(
             mode = NazunaPrompts.Mode.REVIEW,
             outputContract = "contract",
-            customQuotes = "今晚的风挺舒服的。",
-            liveProfile = "【实时双档案】\n对用户的称呼：西泽",
+            customQuotes = "保持简洁干练。",
+            liveProfile = "【实时双档案】\n对用户的称呼：你",
         )
-        assertTrue(prompt.contains("七草荠"))
+        assertTrue(prompt.contains("日迹手帐"))
         assertTrue(prompt.contains("开场招呼"))
-        assertTrue(prompt.contains("轻度吐槽"))
-        assertTrue(prompt.contains("今晚的风挺舒服的。"))
+        assertTrue(prompt.contains("清晰、克制"))
+        assertTrue(prompt.contains("保持简洁干练。"))
+        assertFalse(prompt.contains("七草荠"))
+        assertFalse(prompt.contains("吸血鬼"))
         assertFalse(prompt.contains("正文不要使用角色称呼"))
     }
 

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <path
+        android:fillColor="#4F46E5"
+        android:pathData="M0,0H96V96H0Z" />
+    <path
+        android:fillColor="#6366F1"
+        android:pathData="M48,48m-36,0a36,36 0,1 1,72 0a36,36 0,1 1,-72 0" />
+    <!-- Four-point minimalist spark icon -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M48,22C49.6,36.2 59.8,46.4 74,48C59.8,49.6 49.6,59.8 48,74C46.4,59.8 36.2,49.6 22,48C36.2,46.4 46.4,36.2 48,22Z" />
+</vector>

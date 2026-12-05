@@ -152,15 +152,17 @@ class Version051Test {
     }
 
     @Test
-    fun reviewSystemPromptForbidsInternalIdsWhileKeepingNazunaTone() {
+    fun reviewSystemPromptForbidsInternalIdsWhileKeepingPublicAssistantTone() {
         val prompt = NazunaPrompts.buildSystemPrompt(
             mode = NazunaPrompts.Mode.REVIEW,
             outputContract = "contract",
             customQuotes = "",
-            liveProfile = "对用户的称呼：西泽",
+            liveProfile = "对用户的称呼：你",
         )
         assertTrue(prompt.contains("严禁出现"))
-        assertTrue(prompt.contains("七草荠"))
+        assertTrue(prompt.contains("日迹手帐"))
+        assertFalse(prompt.contains("七草荠"))
+        assertFalse(prompt.contains("西沢"))
         assertFalse(prompt.contains("保留 [N编号]"))
     }
 }

@@ -107,6 +107,7 @@ import com.nazuna.nightbook.ui.NeonRose
 import com.nazuna.nightbook.ui.NightBadge
 import com.nazuna.nightbook.ui.SurfaceElevated
 import com.nazuna.nightbook.ui.SurfaceNight
+import com.nazuna.nightbook.ui.TextMuted
 import com.nazuna.nightbook.ui.TextPrimary
 import com.nazuna.nightbook.ui.TextSecondary
 import com.nazuna.nightbook.ui.VendingCyan
@@ -160,6 +161,7 @@ class MainActivity : ComponentActivity() {
     private var tableChoiceMd by mutableStateOf<String?>(null)
     private var tableChoiceName by mutableStateOf<String?>(null)
     private var tableParsing by mutableStateOf(false)
+    private var darkTheme by mutableStateOf(false)
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -219,13 +221,36 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        darkTheme = AppPrefs(applicationContext).darkThemeEnabled
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            statusBarStyle = if (darkTheme) {
+                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+            },
+            navigationBarStyle = if (darkTheme) {
+                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+            },
         )
         refreshReviewState()
         setContent {
-            NightbookTheme {
+            LaunchedEffect(darkTheme) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (darkTheme) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (darkTheme) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                    },
+                )
+            }
+            NightbookTheme(darkTheme = darkTheme) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     NightbookApp()
                     phaseReview?.let { review ->
@@ -526,16 +551,19 @@ class MainActivity : ComponentActivity() {
             if (neonNotice?.id == current.id) neonNotice = null
         }
 
+        val hasCustomBg = remember(prefs, imageRevision) { prefs.hasCustomImage(ImageSlot.BACKGROUND) }
         Box(Modifier.fillMaxSize().background(BgObsidian)) {
-            NightbookSlotImage(
-                slot = ImageSlot.BACKGROUND,
-                prefs = prefs,
-                contentDescription = null,
-                modifier = Modifier.matchParentSize().alpha(0.30f),
-                contentScale = ContentScale.Crop,
-                revision = imageRevision,
-            )
-            MidnightSkyBackdrop(Modifier.matchParentSize())
+            if (hasCustomBg) {
+                NightbookSlotImage(
+                    slot = ImageSlot.BACKGROUND,
+                    prefs = prefs,
+                    contentDescription = null,
+                    modifier = Modifier.matchParentSize().alpha(0.28f),
+                    contentScale = ContentScale.Crop,
+                    revision = imageRevision,
+                )
+            }
+            MidnightSkyBackdrop(Modifier.matchParentSize(), hasCustomWallpaper = hasCustomBg)
             Column(Modifier.fillMaxSize()) {
                 PageTitle(selected)
                 Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -587,6 +615,11 @@ class MainActivity : ComponentActivity() {
                             )
                             MainTab.SETTINGS -> SettingsScreen(
                                 permissionRefreshTick = permissionRefreshTick,
+                                darkTheme = darkTheme,
+                                onDarkThemeChanged = { enabled ->
+                                    darkTheme = enabled
+                                    prefs.darkThemeEnabled = enabled
+                                },
                                 onNotify = ::showNotice,
                                 onArtChanged = { imageRevision++ },
                                 onOpenScreenshotInbox = {
@@ -631,34 +664,27 @@ class MainActivity : ComponentActivity() {
         val hour = clock.hour
         val accent = when (tab) {
             MainTab.BILLS -> BeerGold
-            MainTab.CHAT -> NeonRose
+            MainTab.CHAT -> NazunaViolet
             MainTab.NOTES -> VendingCyan
             else -> NazunaViolet
         }
         val subtitle = when (tab) {
-            MainTab.HOME -> "CALL OF THE NIGHT · 彻夜手帐"
-            MainTab.BILLS -> "VENDING MACHINE · 啤酒基金"
-            MainTab.NOTES -> "MIDNIGHT JOURNAL · 漫游记录"
-            MainTab.CHAT -> "ROOFTOP TALK · 屋顶对谈"
-            MainTab.SETTINGS -> "NIGHT COVENANT · 契约设定"
+            MainTab.HOME -> "NIGHTBOOK · 日迹手帐"
+            MainTab.BILLS -> "LEDGER · 个人账本"
+            MainTab.NOTES -> "REVIEW & TASKS · 复盘笔记"
+            MainTab.CHAT -> "ASSISTANT · 智能对话"
+            MainTab.SETTINGS -> "PREFERENCES · 应用设置"
         }
-        val nightLabel = when (hour) {
-            in 0..4 -> "☽ 深夜徘徊"
-            in 5..10 -> "✦ 晨光将至"
-            in 11..17 -> "◇ 白昼潜行"
-            else -> "☽ 霓虹已亮"
+        val timeLabel = when (hour) {
+            in 0..5 -> "夜深了"
+            in 6..11 -> "上午好"
+            in 12..17 -> "午后"
+            else -> "晚间"
         }
         Column(
             Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            BgObsidian.copy(alpha = 0.92f),
-                            BgObsidian.copy(alpha = 0.65f),
-                        ),
-                    ),
-                )
+                .background(SurfaceNight.copy(alpha = 0.94f))
                 .statusBarsPadding(),
         ) {
             Row(
@@ -671,11 +697,11 @@ class MainActivity : ComponentActivity() {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = subtitle,
-                        color = accent.copy(alpha = 0.85f),
+                        color = TextMuted,
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontSize = 10.sp,
-                            letterSpacing = 1.4.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 1.0.sp,
+                            fontWeight = FontWeight.Medium,
                         ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -688,24 +714,16 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 if (tab == MainTab.CHAT) {
-                    NightBadge("双档案实时生效", accent = NeonRose)
+                    NightBadge("双档案生效", accent = NazunaViolet)
                 } else {
-                    NightBadge(nightLabel, accent = accent)
+                    NightBadge(timeLabel, accent = accent)
                 }
             }
             Box(
                 Modifier
                     .fillMaxWidth()
                     .height(1.dp)
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(
-                                accent.copy(alpha = 0.55f),
-                                BorderHairline.copy(alpha = 0.4f),
-                                Color.Transparent,
-                            ),
-                        ),
-                    ),
+                    .background(BorderHairline),
             )
         }
     }
@@ -722,41 +740,33 @@ class MainActivity : ComponentActivity() {
             enter = fadeIn() + slideInVertically(initialOffsetY = { -it / 2 }),
             exit = fadeOut() + slideOutVertically(targetOffsetY = { -it / 2 }),
         ) {
-            val shape = RoundedCornerShape(22.dp)
+            val shape = RoundedCornerShape(18.dp)
             Surface(
-                color = SurfaceElevated.copy(alpha = 0.96f),
+                color = SurfaceNight,
                 shape = shape,
-                shadowElevation = 12.dp,
-                modifier = Modifier.border(
-                    1.dp,
-                    Brush.horizontalGradient(
-                        listOf(NeonRose.copy(alpha = 0.72f), NazunaViolet.copy(alpha = 0.58f)),
-                    ),
-                    shape,
-                ),
+                shadowElevation = 8.dp,
+                border = BorderStroke(1.dp, BorderHairline),
             ) {
                 Row(
-                    modifier = Modifier.padding(start = 8.dp, end = 14.dp, top = 7.dp, bottom = 7.dp),
+                    modifier = Modifier.padding(start = 10.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Image(
-                        painter = painterResource(R.drawable.avatar_nazuna),
+                        painter = painterResource(R.drawable.ic_assistant_avatar),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .border(1.dp, NeonRose.copy(alpha = 0.7f), CircleShape),
+                            .size(26.dp)
+                            .clip(CircleShape),
                     )
                     Spacer(Modifier.width(9.dp))
                     Column(modifier = Modifier.weight(1f, fill = false)) {
                         Text(
-                            text = stringResource(R.string.brand_character),
-                            color = NeonRose,
+                            text = stringResource(R.string.app_name),
+                            color = NazunaViolet,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.8.sp,
+                                fontWeight = FontWeight.SemiBold,
                             ),
                         )
                         Text(
@@ -774,32 +784,19 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun BottomNav(selected: MainTab, onSelect: (MainTab) -> Unit) {
-        val dockShape = RoundedCornerShape(26.dp)
+        val dockShape = RoundedCornerShape(22.dp)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Transparent, BgObsidian.copy(alpha = 0.92f)),
-                    ),
-                )
+                .background(BgObsidian.copy(alpha = 0.92f))
                 .navigationBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
             Surface(
                 shape = dockShape,
-                color = SurfaceNight.copy(alpha = 0.94f),
-                shadowElevation = 14.dp,
-                border = BorderStroke(
-                    1.dp,
-                    Brush.horizontalGradient(
-                        listOf(
-                            NazunaViolet.copy(alpha = 0.45f),
-                            NeonRose.copy(alpha = 0.45f),
-                            VendingCyan.copy(alpha = 0.35f),
-                        ),
-                    ),
-                ),
+                color = SurfaceNight,
+                shadowElevation = 6.dp,
+                border = BorderStroke(1.dp, BorderHairline),
             ) {
                 Row(
                     Modifier
@@ -809,16 +806,11 @@ class MainActivity : ComponentActivity() {
                 ) {
                     MainTab.entries.forEach { tab ->
                         val active = tab == selected
-                        val accent = when (tab) {
-                            MainTab.BILLS -> BeerGold
-                            MainTab.CHAT -> NeonRose
-                            MainTab.NOTES -> VendingCyan
-                            else -> NazunaViolet
-                        }
+                        val accent = NazunaViolet
                         Column(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(18.dp))
+                                .clip(RoundedCornerShape(16.dp))
                                 .selectable(selected = active, role = Role.Tab, onClick = { onSelect(tab) })
                                 .padding(vertical = 3.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -831,17 +823,7 @@ class MainActivity : ComponentActivity() {
                                     .height(28.dp)
                                     .clip(pillShape)
                                     .background(
-                                        if (active) {
-                                            Brush.horizontalGradient(
-                                                listOf(accent.copy(alpha = 0.28f), accent.copy(alpha = 0.14f)),
-                                            )
-                                        } else {
-                                            Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
-                                        },
-                                    )
-                                    .then(
-                                        if (active) Modifier.border(0.8.dp, accent.copy(alpha = 0.6f), pillShape)
-                                        else Modifier,
+                                        if (active) accent.copy(alpha = 0.14f) else Color.Transparent,
                                     ),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -856,7 +838,7 @@ class MainActivity : ComponentActivity() {
                                 stringResource(tab.labelRes),
                                 color = if (active) accent else TextSecondary,
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )

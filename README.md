@@ -1,71 +1,33 @@
-# 彻夜手帐 / Nightbook
+# 日迹手帐 / Nightbook（Public Edition）
 
-一个个人自用的 Android 夜行手帐：通知筛选与记账、手机状态、每日/阶段复盘、七草荠主题界面。
+一款本地优先的 Android 智能手帐与复盘助手：通知筛选与自动记账、截屏识图、手机使用统计、每日/阶段/工作表 AI 复盘、待办日历与多模型对话。
 
-- 包名：`com.nazuna.nightbook`
-- 版本：`0.5.1.1`（versionCode 22），Room v8
-- minSdk 26 / targetSdk 34
-- Kotlin + Jetpack Compose + Room + OkHttp
+本分支（`edition/public-v0.5.1.1`）为基于 **`v0.5.1.1`** 完整内核重构的**大众公开并行版**：采用现代极简浅色/深色双主题设计，完全去除个人二次元风格与第三方版权素材，使用独立包名与全新正式签名，可与个人版同机并存。
 
-## 功能
+- 应用名：**日迹手帐 / Nightbook**
+- 包名：`com.nightbook.journal`
+- 版本：`0.5.1.1`（`versionCode = 22`，Release Tag：`v0.5.1.1-public`），Room v8
+- `minSdk 26` / `targetSdk 34`
+- Kotlin + Jetpack Compose + Material 3 + Room + OkHttp
 
-- 底部导航分为**夜行看板、啤酒基金、漫游笔记、彻夜对话和夜行契约**。夜行契约支持切换桌面图标、编辑角色人设、管理双档案和查看调度权限状态。
-- **阶段性总结与全天总结**分别开启。阶段支持固定时刻、间隔、星期和跨午夜时段。全天默认在 24:00 结算刚结束的本地日期。旧版自定义日报时刻保留，提前生成的报告显示实际覆盖截止时间。
-- **漫游笔记**可按类型筛选或搜索复盘，编辑标题与备注，以及删除记录。工作表复盘独立分析文件和导入提示，阶段与全天复盘会在本机过滤通知噪音。
-- **待确认收件箱**收集支付通知和截图。可以核对账单候选、预览或裁剪截图，并选择补充已有账单、另存或忽略。时间线按交易时间、任务完成时间和总结窗口回看。
-- **账本**支持商户搜索、类别与渠道筛选。正式统计使用已确认记录，别处记录的待确认项仍可核对。实际支出是支付的全额，个人承担扣除已记录的垫付份额。关联核销归入收回款，普通收入单列。
-- **待办**支持日历浏览、手动选日期、快速改期和任务拆解。删除主待办会同时删除子步骤。复盘建议在确认时会提示相似待办。
-- **双档案**中的已启用条目随聊天、三类复盘和任务拆解请求读取。设置页可以预览实际注入片段。使用统计、模型池、DeepSeek 余额与预算、双周复盘和本地角色素材设置继续可用。
+## 核心功能
 
-Android 闹钟和后台任务受权限、省电策略与系统配额影响。阶段和全天复盘按原计划截点取数。单个失败窗口独立重试，设置页显示调度权限状态和补跑入口。
+- **五栏极简导航**：**看板、账本、复盘、助手、设置**。默认极简浅色主题，支持在「设置 → 外观与助手」中一键切换静谧深色主题，并提供三款极简矢量桌面图标（晨曦蓝 / 静谧灰 / 极简素白）。
+- **智能复盘体系**：阶段性总结与全天总结独立开关（固定时刻、间隔、星期与跨午夜窗口），以及独立工作表复盘（本机解析 CSV / TSV / TXT / MD / XLSX 含 ZIP64）。内置 `v0.5.1.1` 四端防编号污染清洗与可折叠来源明细核查。
+- **自动记账与待确认收件箱**：白名单通知捕获与跨渠道去重、截屏区域预览裁剪识图、一句话速记与 AI 复杂账单精算（区分实际支出、个人承担、待收垫付/报销核销与普通收入）。
+- **待办与任务拆解**：支持日历浏览、自选日期、快速改期、复盘建议查重以及交互式 AI 任务拆解（支持级联删除子步骤）。
+- **流式 AI 助手与双档案**：支持 SSE 流式输出与思考过程折叠、中断保留已生成内容、模型池切换、DeepSeek 余额与月预算、每日 API 用量账本与失败止血。用户可在设置页自由定制助手称谓、双档案与权重。
+- **隐私与本地加密**：白名单通知本机脱敏并屏蔽验证码；API Key 经 Android Keystore `AES-256-GCM` 加密保存；JSON v2 备份包含业务数据、双档案与可移植配置（含主题设置），绝不导出任何 API Key。
 
 ## 构建
 
-使用 JDK 17、Android SDK 34、Build Tools 34.0.0 和项目 Gradle Wrapper。在仓库根目录创建 `local.properties`，填入 Android SDK 路径，或设置 `ANDROID_HOME`。
-
-```properties
-sdk.dir=/path/to/android-sdk
-```
+需要 JDK 17、Android SDK 34、Build Tools 34.0.0。在仓库根目录配置 `local.properties`（`sdk.dir` 及可选的 Release 签名配置）：
 
 ```bash
-export JAVA_HOME=/path/to/jdk17
-export ANDROID_HOME=/path/to/android-sdk
-./gradlew --console=plain testDebugUnitTest lintDebug assembleDebug
-# 连接测试设备后运行迁移和事务回归
-./gradlew --console=plain connectedDebugAndroidTest
+./gradlew --console=plain testDebugUnitTest lintDebug assembleRelease
 ```
 
-Windows 下使用 `gradlew.bat`。首次构建需下载依赖。构建产物位于 `app/build/outputs/apk/debug/`。
+## 发布产物
 
-## 数据与隐私
-
-- 白名单通知在本机脱敏。启用筛选时，监听批次和时段复盘可将脱敏标题及正文发给配置的模型。阶段和全天复盘使用所选窗口内的记录，工作表复盘只使用用户选择的文件作为复盘数据。
-- 高置信度的无关通知从总结中排除，可在设置的「最近排除」中恢复，48 小时后清理。普通通知通常保留七天，历史复盘仍可看到已清理的来源标记。
-- 截图可选择「每次提示」「静默收集」或「关闭」。应用先在设备上预览图片，只有点击「识图」才发送所选区域。聊天图片也在发送时提交。
-- 凭证使用 Android Keystore AES-256-GCM 加密保存在设备上，并与配置的服务地址绑定。DeepSeek 余额只使用配置给官方接口的凭证。
-- JSON v2 备份包含业务记录、总结计划与进度、双档案条目以及人设与可移植偏好配置（不包含 API Key）。图片、截图队列、设备权限、凭证与缓存留在本机。旧版备份缺少新字段时使用默认值，缺少双档案表时保留本机条目。
-- 本项目仅供个人学习与自用，角色素材的使用范围见 NOTICE。
-
-## 版本与构建产物
-
-当前版本为 `0.5.1.1`。变更见 `CHANGELOG.md`，验证见 `docs/verification/v0.5.1.1.md`。
-
-- [下载最新 APK](https://github.com/Xize-122/Nightbook/releases/download/v0.5.1.1/Nightbook-v0.5.1.1-debug.apk)。仓库归档位于 `artifacts/apk/Nightbook-v0.5.1.1-debug.apk`。
-- 历史 APK：`artifacts/apk/history/`
-- APK 清单与 SHA256：`artifacts/apk/APK清单与SHA256.md`
-- 最新版指针：`artifacts/apk/LATEST.txt`
-
-## 归档内容
-
-- 会话可读稿：`docs/session/会话记录.md`
-- 完整会话事件：`docs/session/session.v4.jsonl` 与 `.zstd`
-- 会话统计：`docs/session/会话统计.md`
-- 构建与 lint：`docs/verification/`
-- 环境说明：`docs/environment/environment-and-build.md`
-- 归档说明：`docs/ARCHIVE.md`
-
-会话记录包含本机路径、手机操作、通知/账单等个人信息；仓库为私有，请勿公开分享。
-
-## Notice
-
-角色与素材版权归原作者及权利方所有，详见 `NOTICE.md`。本项目仅用于个人学习与自用。
+- GitHub Release：`v0.5.1.1-public`（独立于个人版 `v0.5.1.1`，不覆盖个人版文件）
+- 详细验证报告见 `docs/verification/v0.5.1.1-public.md`

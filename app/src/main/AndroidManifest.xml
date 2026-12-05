@@ -31,7 +31,7 @@
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="false"
-        android:icon="@drawable/avatar_nazuna"
+        android:icon="@drawable/ic_launcher_day"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/NightbookWindow"
@@ -58,7 +58,7 @@
             android:name=".LauncherDefault"
             android:enabled="true"
             android:exported="true"
-            android:icon="@drawable/avatar_nazuna"
+            android:icon="@drawable/ic_launcher_day"
             android:label="@string/app_name"
             android:targetActivity=".MainActivity">
             <intent-filter>
@@ -71,7 +71,7 @@
             android:name=".LauncherNeonNight"
             android:enabled="false"
             android:exported="true"
-            android:icon="@drawable/ic_nazuna_note"
+            android:icon="@drawable/ic_launcher_slate"
             android:label="@string/launcher_neon_night"
             android:targetActivity=".MainActivity">
             <intent-filter>
@@ -84,7 +84,7 @@
             android:name=".LauncherMinimalMoon"
             android:enabled="false"
             android:exported="true"
-            android:icon="@drawable/ic_nazuna_status"
+            android:icon="@drawable/ic_launcher_paper"
             android:label="@string/launcher_minimal_moon"
             android:targetActivity=".MainActivity">
             <intent-filter>
@@ -94,7 +94,7 @@
         </activity-alias>
 
 
-        <!-- 系统通过 BIND 签名权限绑定；用户还需在通知使用权设置中允许彻夜手帐。 -->
+        <!-- 系统通过 BIND 签名权限绑定；用户还需在通知使用权设置中允许日迹手帐。 -->
         <service
             android:name=".service.NightNotificationListener"
             android:exported="true"

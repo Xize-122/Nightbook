@@ -10,9 +10,9 @@ import android.provider.Settings
 import androidx.annotation.DrawableRes
 
 internal enum class LauncherIcon(val alias: String, @DrawableRes val icon: Int, val title: String) {
-    DEFAULT("LauncherDefault", R.drawable.avatar_nazuna, "默认角色"),
-    NEON_NIGHT("LauncherNeonNight", R.drawable.ic_nazuna_note, "霓虹夜行"),
-    MINIMAL_MOON("LauncherMinimalMoon", R.drawable.ic_nazuna_status, "极简月亮"),
+    DEFAULT("LauncherDefault", R.drawable.ic_launcher_day, "晨曦蓝"),
+    NEON_NIGHT("LauncherNeonNight", R.drawable.ic_launcher_slate, "静谧灰"),
+    MINIMAL_MOON("LauncherMinimalMoon", R.drawable.ic_launcher_paper, "极简素白"),
 }
 
 internal object AppIconManager {
@@ -58,6 +58,8 @@ internal object AppIconManager {
         )
     }.isSuccess
 
-    private fun component(context: Context, icon: LauncherIcon): ComponentName =
-        ComponentName(context.packageName, "${context.packageName}.${icon.alias}")
+    private fun component(context: Context, icon: LauncherIcon): ComponentName {
+        val classNamespace = MainActivity::class.java.`package`?.name ?: "com.nazuna.nightbook"
+        return ComponentName(context.packageName, "$classNamespace.${icon.alias}")
+    }
 }

@@ -44,8 +44,8 @@ enum class ImageSlot(
     internal val fallbackRes: Int,
     internal val maxEdge: Int,
 ) {
-    AVATAR("avatar_nazuna.jpg", R.drawable.avatar_nazuna, 768),
-    BACKGROUND("bg_nazuna.jpg", R.drawable.bg_nazuna, 2048),
+    AVATAR("avatar_assistant.jpg", R.drawable.ic_assistant_avatar, 768),
+    BACKGROUND("bg_custom.jpg", R.drawable.ic_backdrop_default, 2048),
 }
 
 enum class TomorrowOverride { AUTO, FORCE_WORKDAY, FORCE_RESTDAY }
@@ -248,6 +248,10 @@ class AppPrefs(context: Context) {
         get() = store.getString("screenshotMode", "PROMPT") ?: "PROMPT"
         set(value) = store.edit().putString("screenshotMode", value).apply()
 
+    var darkThemeEnabled: Boolean
+        get() = store.getBoolean("darkThemeEnabled", false)
+        set(value) = store.edit().putBoolean("darkThemeEnabled", value).apply()
+
     fun exportSummaryPlan(): String = encodeSummaryPlan(summaryPlan)
 
     /** Exports non-secret portable preferences (persona, quotes, impression, model pool, whitelist). */
@@ -265,6 +269,7 @@ class AppPrefs(context: Context) {
             .put("modelPool", JSONArray(exportModelPoolJson()))
             .put("notificationWhitelist", JSONArray(notificationWhitelist.sorted()))
             .put("screenshotMode", screenshotMode)
+            .put("darkThemeEnabled", darkThemeEnabled)
             .put("aiMessageFilterEnabled", aiMessageFilterEnabled)
             .put("monthlyBudgetYuan", monthlyBudgetYuan)
             .put("tomorrowOverride", tomorrowOverride.name)
@@ -308,6 +313,7 @@ class AppPrefs(context: Context) {
         }
         val mode = json.optString("screenshotMode", "")
         if (mode in setOf("PROMPT", "SILENT", "OFF")) screenshotMode = mode
+        if (json.has("darkThemeEnabled")) darkThemeEnabled = json.optBoolean("darkThemeEnabled", false)
         if (json.has("aiMessageFilterEnabled")) aiMessageFilterEnabled = json.optBoolean("aiMessageFilterEnabled", true)
         val budget = json.optDouble("monthlyBudgetYuan", Double.NaN)
         if (budget.isFinite() && budget >= 0.0) monthlyBudgetYuan = budget
@@ -501,8 +507,8 @@ class AppPrefs(context: Context) {
         get() {
             val values = store.all
             return CharacterPersona(
-                name = (values["characterName"] as? String).orEmpty().ifBlank { "七草荠" },
-                userAddress = (values["characterUserAddress"] as? String).orEmpty().ifBlank { "西泽" },
+                name = (values["characterName"] as? String).orEmpty().ifBlank { "日迹助手" },
+                userAddress = (values["characterUserAddress"] as? String).orEmpty().ifBlank { "你" },
                 style = (values["characterStyle"] as? String).orEmpty(),
                 constraints = (values["characterConstraints"] as? String).orEmpty(),
             )
