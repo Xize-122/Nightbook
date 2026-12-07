@@ -126,6 +126,7 @@ object PortableBackup {
             table == "phased_reviews" && column == "reviewMode" ->
                 if ((row.opt("tableName") as? String)?.isNotBlank() == true) "WORKBOOK" else "PHASED"
             table in setOf("daily_reviews", "phased_reviews") && column in setOf("title", "userNote") -> ""
+            table in setOf("daily_reviews", "phased_reviews") && column == "confirmedAt" -> JSONObject.NULL
             else -> row.get(column)
         }
     }

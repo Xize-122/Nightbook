@@ -54,7 +54,20 @@ internal fun SummaryPlanEditor(plan: SummaryPlan, last: Long, onSave: (SummaryPl
         PlanSwitch("全天总结", daily) { daily = it }
         if (stages) {
             Row(Modifier.horizontalScroll(rememberScrollState())) {
-                TextButton(onClick = { fixed = "06:00 12:00 18:00" }) { Text("06 / 12 / 18 点") }
+                TextButton(onClick = {
+                    fixed = "12:00"
+                    interval = "0"
+                    from = "00:00"
+                    until = "18:00"
+                    daily = true
+                    dailyAt = "23:00"
+                }) { Text("省流推荐（12/18点+23点全天）") }
+                TextButton(onClick = {
+                    fixed = "06:00 12:00 18:00"
+                    interval = "0"
+                    from = "00:00"
+                    until = "00:00"
+                }) { Text("06 / 12 / 18 点") }
                 TextButton(onClick = { interval = "2" }) { Text("每 2 小时") }
             }
             PlanField(fixed, "固定时刻（空格分隔，可留空）") { fixed = it }

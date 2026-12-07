@@ -41,10 +41,26 @@ object SummaryScheduler {
     internal const val EXTRA_SCHEDULED_AT = "scheduled_at"
     private const val TAG = "SummaryScheduler"
     private const val RETRY_MILLIS = 15 * 60 * 1000L
-    private val terminalStates = setOf("EMPTY", "SAVED", "EXPIRED", "NO_CAPTURE", "FAILED_STOPPED")
+    private val terminalStates = setOf("EMPTY", "SAVED", "EXPIRED", "NO_CAPTURE", "FAILED_STOPPED", "SKIPPED_LOW_SIGNAL")
     private val runMutex = Mutex()
     private val alarmMutex = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    internal fun autoPauseReason(context: Context, prefs: AppPrefs): String? {
+        if (prefs.autoAiBudgetGuardEnabled && prefs.monthlyBudgetYuan > 0.0 &&
+            prefs.monthStartBalance > 0.0 && prefs.lastKnownBalance > 0.0
+        ) {
+            val spent = (prefs.monthStartBalance - prefs.lastKnownBalance).coerceAtLeast(0.0)
+            if (spent >= prefs.monthlyBudgetYuan) {
+                return "BUDGET_GUARD_PAUSED"
+            }
+        }
+        val limit = prefs.dailyAutoCallLimit
+        if (limit > 0 && ApiUsageTracker(context).todayAutoCalls() >= limit) {
+            return "DAILY_LIMIT_PAUSED"
+        }
+        return null
+    }
 
     internal fun failedWindow(row: SummaryWindowEntity): SummaryWindowEntity {
         val count = row.retryCount + 1
@@ -190,7 +206,14 @@ object SummaryScheduler {
         var contiguous = true
         try {
             val due = dueWindows(dao, plan, cursor, now, zone)
-            if (due.isEmpty()) trace.outcome(traceId, "NO_DUE_WINDOWS")
+            if (due.isEmpty()) {
+                trace.outcome(traceId, "NO_DUE_WINDOWS")
+            } else {
+                autoPauseReason(app, prefs)?.let { pauseReason ->
+                    trace.outcome(traceId, pauseReason)
+                    return@withLock
+                }
+            }
             for ((end, group) in due.groupBy { it.window.end }) {
                 if (prefs.summaryPlan != plan || zone != ZoneId.systemDefault()) break
                 val untilEnd = end.toEpochMilli() - System.currentTimeMillis()
@@ -294,14 +317,21 @@ object SummaryScheduler {
         }
         val start = row.startMillis
         val end = row.endMillis
-        AiMessageFilter.screenPending(app, maxBatches = 3, start = start, end = end)
+        AiMessageFilter.screenPending(app, maxBatches = 2, start = start, end = end, enforceAutoGuard = true)
         val selection = selectReviewNotifications(dao.notifLogsInRange(start, end))
-        val hasData = selection.selected.isNotEmpty() ||
-            reviewTransactions(dao.transactionsInRange(start, end)).isNotEmpty()
+        val stageTransactions = reviewTransactions(dao.transactionsInRange(start, end))
+        val hasData = selection.selected.isNotEmpty() || stageTransactions.isNotEmpty()
         if (!hasData && window.start >= cutoff) {
             val state = if (prefs.listenerConnectedAt <= 0) "NO_CAPTURE" else "EMPTY"
             dao.finishStage(row.copy(state = state), null)
             return state
+        }
+        val lowSignal = stageTransactions.isEmpty() &&
+            selection.selected.none { AiMessageFilter.protected(it) } &&
+            selection.selected.size < 3
+        if (lowSignal && window.start >= cutoff) {
+            dao.finishStage(row.copy(state = "SKIPPED_LOW_SIGNAL"), null)
+            return "SKIPPED_LOW_SIGNAL"
         }
         val result = LlmReviewClient.runPhasedReview(
             context = app,

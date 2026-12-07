@@ -25,9 +25,9 @@ data class MessageFilterResult(
 )
 
 object AiMessageFilter {
-    private const val BATCH_SIZE = 20
+    internal const val BATCH_SIZE = 45
     private const val RECOVERY_MILLIS = 48 * 60 * 60 * 1000L
-    private const val RULE_VERSION = 2
+    private const val RULE_VERSION = 3
     private val mutex = Mutex()
     private val protection = Regex(
         "工作|会议|任务|提交|截止|改期|调整|deadline|项目|客户|合同|发票|报销|工资|转账|退款|订单|物流|快递|" +
@@ -36,22 +36,64 @@ object AiMessageFilter {
         RegexOption.IGNORE_CASE,
     )
     private val acknowledgement = Regex("^(好[的呀吧]?|收到|可以|没问题|嗯+|OK)[。！!，,\\s]*$", RegexOption.IGNORE_CASE)
+    private val localSystemOrMediaNoise = Regex(
+        """正在运行|后台运行|电量|充电中|USB|已连接到|WLAN|蓝牙|正在下载|下载完成|更新可用|正在同步|备份中|""" +
+            """已保存截图|截屏已保存|(?:Screenshot|IMG)_\d+|DCIM/|\[(?:图片|动画表情|语音|视频|表情|拍一拍)]""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val localCasualNoise = Regex(
+        """^(?:[\p{P}\s]*(?:哈哈+|呵呵+|嘻嘻+|呜呜+|谢谢|感谢|辛苦了?|晚安|早安|加油|666+|牛逼|卧槽|笑死|确实|懂了|行吧|拜拜)[\p{P}\s]*)+$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val localPromoNoise = Regex(
+        """优惠券|优惠活动|限时折扣|限时秒杀|满\s*\d+\s*(?:元)?\s*(?:减|返|送)|促销|抢购|大促|狂欢节|红包雨|""" +
+            """签到领|积分即将过期|直播中|正在直播|点击领取|立减|立省|折起|包邮|会员专享|广告推广|热搜推荐|猜你喜欢""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val whitespace = Regex("\\s+")
 
     internal fun protected(log: NotifLogEntity): Boolean =
         protection.containsMatchIn("${log.title}\n${log.content}") ||
             acknowledgement.matches(log.content.trim().substringAfterLast('：').trim())
 
+    /**
+     * Extended local pre-filter that removes obvious system/media/casual/promo noise without
+     * spending a single LLM token. Never drops anything matched by [protected].
+     */
+    internal fun localNoiseReason(log: NotifLogEntity): String? {
+        if (protected(log)) return null
+        val title = log.title.replace(whitespace, " ").trim()
+        val content = log.content.replace(whitespace, " ").trim()
+        val combined = "$title $content".trim()
+        if (combined.length < 3) return "本地过滤：过短无有效信息"
+        val bodyOnly = content.substringAfterLast('：').trim().ifBlank { content.ifBlank { title } }
+        if (localCasualNoise.matches(bodyOnly)) return "本地过滤：纯寒暄闲聊"
+        if (localPromoNoise.containsMatchIn(combined)) return "本地过滤：营销推广通知"
+        if (localSystemOrMediaNoise.containsMatchIn(combined) &&
+            localSystemOrMediaNoise.replace(combined, "").count(Char::isLetterOrDigit) < 20
+        ) {
+            return "本地过滤：系统状态或媒体占位"
+        }
+        return null
+    }
+
     suspend fun screenPending(
         context: Context,
-        maxBatches: Int = 3,
+        maxBatches: Int = 2,
         start: Long = Long.MIN_VALUE,
         end: Long = Long.MIN_VALUE,
+        enforceAutoGuard: Boolean = false,
     ): MessageFilterResult = withContext(Dispatchers.IO) {
         mutex.withLock {
             val app = context.applicationContext
             val prefs = AppPrefs(app)
             if (!prefs.aiMessageFilterEnabled) return@withLock MessageFilterResult(0, 0, 0, 0, disabled = true)
             if (prefs.apiKey.isBlank()) return@withLock MessageFilterResult(0, 0, 0, 0, error = "请先填写 API Key。")
+            if (enforceAutoGuard) {
+                SummaryScheduler.autoPauseReason(app, prefs)?.let { reason ->
+                    return@withLock MessageFilterResult(0, 0, 0, 0, error = reason)
+                }
+            }
             val now = System.currentTimeMillis()
             evaluatePending(NightbookDatabase.get(app), prefs.activeModelId, maxBatches, start, end, now) {
                 LlmReviewClient.assessNotifications(app, it)
@@ -79,13 +121,36 @@ object AiMessageFilter {
         for (batch in 0 until maxBatches) {
             val logs = dao.unscreenedNotifLogs(BATCH_SIZE, now, start, end)
             if (logs.isEmpty()) break
-            val parts = logs.filterNot(::protected).associate { row ->
+
+            val localProtectedIds = logs.filter(::protected).mapTo(hashSetOf()) { it.id }
+            val localNoiseReasons = logs.mapNotNull { row ->
+                localNoiseReason(row)?.let { row.id to it }
+            }.toMap()
+
+            val needAiLogs = logs.filter { it.id !in localProtectedIds && it.id !in localNoiseReasons }
+            // Deduplicate identical app+title+content within the same batch to avoid double-billing LLM
+            val dedupKeyToRepId = LinkedHashMap<String, Long>()
+            val rowToRepId = HashMap<Long, Long>()
+            val uniqueAiLogs = ArrayList<NotifLogEntity>()
+            for (row in needAiLogs) {
+                val key = "${row.appName}|${row.title.replace(whitespace, " ").trim()}|${row.content.replace(whitespace, " ").trim().take(120)}"
+                val repId = dedupKeyToRepId[key]
+                if (repId == null) {
+                    dedupKeyToRepId[key] = row.id
+                    rowToRepId[row.id] = row.id
+                    uniqueAiLogs += row
+                } else {
+                    rowToRepId[row.id] = repId
+                }
+            }
+
+            val parts = uniqueAiLogs.associate { row ->
                 row.id to row.content.chunked(700).ifEmpty { listOf("") }.mapIndexed { index, body ->
                     NotificationSegment(row.id * 1_000_000L + index, row.appName, row.title, body)
                 }
             }
             val verdicts = mutableMapOf<Long, NotificationAssessment>()
-            for (row in logs) {
+            for (row in uniqueAiLogs) {
                 val cached = row.assessment?.let { runCatching { JSONObject(it) }.getOrNull() } ?: continue
                 if (cached.optString("model") != model || cached.optInt("rules") != RULE_VERSION) continue
                 val results = cached.optJSONArray("results") ?: continue
@@ -106,18 +171,30 @@ object AiMessageFilter {
             }
             db.withTransaction {
                 for (row in logs) {
-                    val local = protected(row)
-                    val expected = parts[row.id].orEmpty()
+                    val isProtected = row.id in localProtectedIds
+                    val noiseReason = localNoiseReasons[row.id]
+                    val repId = rowToRepId[row.id] ?: row.id
+                    val expected = if (isProtected || noiseReason != null) emptyList() else parts[repId].orEmpty()
                     val results = expected.mapNotNull { segment -> verdicts[segment.id]?.let { segment.id to it } }
-                    val complete = local || results.size == expected.size
-                    val drop = !local && complete && results.isNotEmpty() && results.all { it.second.canExclude }
+                    val complete = isProtected || noiseReason != null || results.size == expected.size
+                    val drop = noiseReason != null || (!isProtected && complete && results.isNotEmpty() && results.all { it.second.canExclude })
                     val previousAttempts = row.assessment?.let { runCatching { JSONObject(it).optInt("attempts") }.getOrDefault(0) } ?: 0
+                    val modelLabel = when {
+                        isProtected -> "local"
+                        noiseReason != null -> "local-noise"
+                        else -> model
+                    }
+                    val reasonText = when {
+                        isProtected -> "本地保护规则"
+                        noiseReason != null -> noiseReason
+                        else -> results.joinToString("；") { it.second.reason }
+                    }
                     val assessment = JSONObject()
                         .put("rules", RULE_VERSION)
-                        .put("model", if (local) "local" else model)
+                        .put("model", modelLabel)
                         .put("state", if (!complete) "RETRY" else if (drop) "EXCLUDED" else "KEPT")
                         .put("attempts", if (complete) 0 else previousAttempts + 1)
-                        .put("reason", if (local) "本地保护规则" else results.joinToString("；") { it.second.reason })
+                        .put("reason", reasonText)
                         .put("results", JSONArray(results.map { (id, result) ->
                             JSONObject().put("id", id).put("category", result.category).put("delete", result.exclude)
                                 .put("confidence", result.confidence).put("reason", result.reason)

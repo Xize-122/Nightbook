@@ -41,9 +41,12 @@ import com.nazuna.nightbook.data.TodoEntity
 import com.nazuna.nightbook.data.TransactionEntity
 import com.nazuna.nightbook.data.displayTitle
 import com.nazuna.nightbook.review.cleanReviewBody
-import com.nazuna.nightbook.ui.NightInk
+import com.nazuna.nightbook.ui.BeerGold
 import com.nazuna.nightbook.ui.DangerCrimson
+import com.nazuna.nightbook.ui.MintStatus
 import com.nazuna.nightbook.ui.NazunaViolet
+import com.nazuna.nightbook.ui.NightBadge
+import com.nazuna.nightbook.ui.NightInk
 import com.nazuna.nightbook.ui.SurfaceElevated
 import com.nazuna.nightbook.ui.ThoughtDisclosure
 import com.nazuna.nightbook.ui.decodeTaskList
@@ -72,6 +75,7 @@ internal data class ReviewTrace(
     val title: String = "",
     val userNote: String = "",
     val tableName: String? = null,
+    val confirmedAt: Long? = null,
 ) {
     val displayTitle: String get() = title.ifBlank { label }
 }
@@ -83,7 +87,7 @@ internal fun DailyReviewEntity.toTrace(): ReviewTrace {
         "$label · $date", summary, sources, coverageStart, coverageEnd, reasoningContent,
         metrics = "支出 ¥$expense · 亮屏 $screenMinutes 分钟 · 解锁 $unlockCount 次\n" +
             "首次亮屏 ${firstWakeTime.ifBlank { "—" }} · 凌晨亮屏 $lateNightMinutes 分钟",
-        key = ReviewKey.Daily(date), title = title, userNote = userNote,
+        key = ReviewKey.Daily(date), title = title, userNote = userNote, confirmedAt = confirmedAt,
     )
 }
 
@@ -100,6 +104,7 @@ internal fun PhasedReviewEntity.toTrace(): ReviewTrace {
             "仅供参考" to decodeTaskList(infoOnly),
         ),
         key = ReviewKey.Phased(id), title = title, userNote = userNote, tableName = tableName,
+        confirmedAt = confirmedAt,
     )
 }
 
@@ -133,6 +138,16 @@ internal fun ReviewTraceDialog(
     var feedback by remember { mutableStateOf<String?>(null) }
     var showSources by remember(initial.key) { mutableStateOf(false) }
     var sourceLabels by remember(initial.key) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var associatedCount by remember(initial.key, initial.start, initial.end) { mutableStateOf<Long?>(null) }
+    var confirmDialogOpen by remember(initial.key) { mutableStateOf(false) }
+    var confirming by remember(initial.key) { mutableStateOf(false) }
+    LaunchedEffect(row.key, row.start, row.end, row.confirmedAt) {
+        val s = row.start
+        val e = row.end
+        associatedCount = if (s != null && e != null && e > s) {
+            withContext(Dispatchers.IO) { runCatching { dao.countAllNotifLogsInRange(s, e) }.getOrDefault(0L) }
+        } else 0L
+    }
     fun openSource(kind: String, id: Long) {
         scope.launch {
             when (kind) {
@@ -209,6 +224,26 @@ internal fun ReviewTraceDialog(
                 if (start != null && end != null) {
                     Text("覆盖 ${date.format(Instant.ofEpochMilli(start))} 至 ${date.format(Instant.ofEpochMilli(end))}", color = NightInk.muted)
                 }
+                if (row.key != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val confirmedAt = row.confirmedAt
+                        if (confirmedAt != null) {
+                            NightBadge(
+                                label = "✓ 已确认 · ${date.format(Instant.ofEpochMilli(confirmedAt))}",
+                                accent = MintStatus,
+                            )
+                        } else {
+                            NightBadge(label = "待手动确认", accent = BeerGold)
+                        }
+                        val count = associatedCount ?: 0L
+                        if (count > 0L) {
+                            Text("时段关联通知 $count 条", color = NightInk.muted, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
                 row.tableName?.takeIf { it.isNotBlank() }?.let { Text("工作表 · $it", color = NightInk.muted) }
                 if (cleanedNote.isNotBlank()) Text(cleanedNote, color = NazunaViolet,
                     style = MaterialTheme.typography.bodyMedium)
@@ -283,8 +318,93 @@ internal fun ReviewTraceDialog(
                 }
             }
         },
+        dismissButton = {
+            val count = associatedCount ?: 0L
+            when {
+                row.key != null && row.confirmedAt == null -> {
+                    TextButton(enabled = !confirming, onClick = { confirmDialogOpen = true }) {
+                        Text("确认复盘", color = MintStatus)
+                    }
+                }
+                row.key != null && count > 0L -> {
+                    TextButton(enabled = !confirming, onClick = { confirmDialogOpen = true }) {
+                        Text("清理时段通知 ($count)", color = BeerGold)
+                    }
+                }
+            }
+        },
         confirmButton = { TextButton(close) { Text("关闭") } },
     )
+    if (confirmDialogOpen && row.key != null) {
+        val key = row.key!!
+        val count = associatedCount ?: 0L
+        fun executeConfirm(deleteAssociated: Boolean) {
+            confirming = true
+            scope.launch {
+                try {
+                    val now = System.currentTimeMillis()
+                    val deleted = withContext(Dispatchers.IO) {
+                        when (key) {
+                            is ReviewKey.Daily -> dao.confirmDailyReviewAndClean(key.date, row.start, row.end, deleteAssociated, now)
+                            is ReviewKey.Phased -> dao.confirmPhasedReviewAndClean(key.id, row.start, row.end, deleteAssociated, now)
+                        }
+                    }
+                    row = row.copy(confirmedAt = row.confirmedAt ?: now)
+                    if (deleteAssociated) {
+                        associatedCount = 0L
+                        sourceLabels = emptyMap()
+                    }
+                    confirmDialogOpen = false
+                    onNotify(
+                        if (deleteAssociated) "复盘已确认，并清理了该时段 $deleted 条关联通知。"
+                        else "复盘已确认，时段原始通知已保留。",
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    feedback = "确认失败，请重试。"
+                } finally {
+                    confirming = false
+                }
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { if (!confirming) confirmDialogOpen = false },
+            containerColor = SurfaceElevated,
+            title = { Text(if (row.confirmedAt == null) "确认复盘内容" else "清理时段关联信息") },
+            text = {
+                Text(
+                    if (count > 0L) {
+                        "该复盘时段内共有 $count 条关联通知日志。删除后将不再占用空间或被重复读取；已保存的账单、待办与本条复盘正文不受任何影响。"
+                    } else {
+                        "该时段内已无残留原始通知日志，确认后将标记此复盘为已确认。"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            dismissButton = {
+                Row {
+                    TextButton(enabled = !confirming, onClick = { confirmDialogOpen = false }) { Text("取消") }
+                    if (row.confirmedAt == null && count > 0L) {
+                        TextButton(enabled = !confirming, onClick = { executeConfirm(deleteAssociated = false) }) {
+                            Text("仅确认保留")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !confirming,
+                    onClick = { executeConfirm(deleteAssociated = count > 0L) },
+                ) {
+                    Text(
+                        text = if (count > 0L) "确认并删除关联信息" else "确认复盘",
+                        color = if (count > 0L) DangerCrimson else MintStatus,
+                    )
+                }
+            },
+        )
+    }
     if (editing) {
         ReviewMetaDialog(dao, row, onDismiss = { editing = false }) {
             row = it

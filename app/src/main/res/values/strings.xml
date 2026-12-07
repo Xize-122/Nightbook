@@ -116,7 +116,7 @@
     <string name="permission_usage">使用情况访问权</string>
     <string name="permission_usage_desc">生成亮屏、解锁与熬夜统计。</string>
     <string name="permission_battery">忽略电池优化</string>
-    <string name="permission_battery_desc">让前台保活和 22:30 复盘更稳。</string>
+    <string name="permission_battery_desc">让前台保活和 12:00 / 18:00 / 23:00 定时复盘更稳。</string>
     <string name="permission_photo">读取照片权限</string>
     <string name="permission_photo_desc">让截屏观察器看到新截图，不读取无关相册。</string>
     <string name="permission_granted">正常</string>
@@ -331,7 +331,7 @@
     <string name="settings_balance_refresh_first">先刷新一次真实余额再校准。</string>
     <string name="settings_balance_calibrated">已按当前余额校准月初基线。</string>
     <string name="settings_profiles_title">台词补充与长期印象</string>
-    <string name="settings_profiles_hint">台词补充本会作为语气参考附加到对话与复盘；长期印象档案由双周复盘持续维护。</string>
+    <string name="settings_profiles_hint">台词补充本与双档案仅用于「彻夜对话」与任务拆解；复盘采用精简固定提示词以大幅节省 Token。</string>
     <string name="settings_quotes_label">七草荠台词补充本</string>
     <string name="settings_quotes_hint">最多 4000 字，只补语气与口头禅，不覆盖硬规则。</string>
     <string name="settings_impression_label">用户长期印象档案</string>
@@ -360,15 +360,15 @@
     <string name="settings_cleanup_confirm">确认清理</string>
     <string name="phase_effective_window">本次只算：%1$s</string>
     <string name="settings_persona_kernel_title">七草荠人设内核</string>
-    <string name="settings_persona_version">v0.5.0 · CALL OF THE NIGHT</string>
-    <string name="settings_persona_kernel_hint">完整人设内核已内置。彻夜对话保持完整七草荠性格；每日、阶段与双周复盘开场保留人设招呼，正文在保证事实与数字精准的前提下保留轻度七草荠搭档语气。</string>
+    <string name="settings_persona_version">v0.5.2 · CALL OF THE NIGHT</string>
+    <string name="settings_persona_kernel_hint">完整七草荠人设、双档案与 4000 字台词补充本专用于「彻夜对话」；阶段、全天与双周复盘采用极简固定提示词（1 句角色开场 + 理性书面正文），在保证事实精度的同时大幅降低 Token 消耗。</string>
 
 
     <string name="settings_ai_filter_title">AI 消息筛选</string>
-    <string name="settings_ai_filter_hint">评估后排除高置信度闲聊、广告和垃圾信息。</string>
-    <string name="settings_ai_filter_body">模型评估前会脱敏标题和正文。高置信度的无关通知从总结中排除，48 小时内可在最近排除中恢复。交易、待办和总结历史继续保留。</string>
-    <string name="settings_ai_filter_toggle">自动筛选新通知</string>
-    <string name="settings_ai_filter_toggle_hint">延迟两分钟成批处理，复盘前也会补筛。</string>
+    <string name="settings_ai_filter_hint">仅在复盘时一次性批量筛选，平时监听只本机留存、不消耗额度。</string>
+    <string name="settings_ai_filter_body">白名单通知先经本机脱敏与扩展规则预过滤（自动拦截系统/媒体/纯促销/纯寒暄），仅在复盘触发时一次性按批（每批最多 45 条）交由模型筛选，排除项 48 小时内可恢复。</string>
+    <string name="settings_ai_filter_toggle">复盘前启用 AI 消息筛选</string>
+    <string name="settings_ai_filter_toggle_hint">平时通知不触发 AI；到复盘时段才对该时段数据一次性筛选。</string>
     <string name="settings_ai_filter_rule">排除要求每个片段均达到 0.85 置信度，本地规则优先保留会议、金额、安全和行动线索。</string>
     <string name="settings_ai_filter_run">立即筛选</string>
     <string name="settings_ai_filter_running">筛选中…</string>

@@ -313,7 +313,14 @@ private fun ReviewHistoryCard(
         contentPadding = PaddingValues(12.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            NightBadge(entry.mode.label(), accent = entry.mode.accent())
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                NightBadge(entry.mode.label(), accent = entry.mode.accent())
+                if (entry.trace.confirmedAt != null) {
+                    NightBadge("已确认", accent = com.nazuna.nightbook.ui.MintStatus)
+                } else {
+                    NightBadge("待确认", accent = BeerGold)
+                }
+            }
             Text(entry.trace.displayTitle, color = TextPrimary, style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(Instant.ofEpochMilli(entry.time).atZone(zone).format(historyDateFormat), color = TextSecondary,

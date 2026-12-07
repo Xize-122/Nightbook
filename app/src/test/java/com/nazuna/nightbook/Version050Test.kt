@@ -61,27 +61,35 @@ class Version050Test {
         }
 
         val selection = selectReviewNotifications(logs)
-        assertEquals(24, selection.selected.size)
-        assertEquals(6, selection.droppedCount)
+        assertEquals(15, selection.selected.size)
+        assertEquals(15, selection.droppedCount)
         assertTrue(selection.truncatedCount >= 1)
         val first = selection.selected.first { it.id == 1L }
-        assertTrue(first.content.length > 150)
+        assertTrue(first.content.length > 120)
         assertTrue(first.content.contains("周五15:00前提交方案"))
     }
 
     @Test
-    fun reviewPromptKeepsGreetingAndSubtleNazunaToneWithoutContradiction() {
-        val prompt = NazunaPrompts.buildSystemPrompt(
+    fun reviewPromptUsesCompactWrittenStyleWhileChatKeepsPersonaAndQuotes() {
+        val reviewPrompt = NazunaPrompts.buildSystemPrompt(
             mode = NazunaPrompts.Mode.REVIEW,
+            outputContract = "contract",
+            customQuotes = "今晚的风挺舒服的。",
+            liveProfile = "【开场称谓】角色称谓：七草荠；对用户称呼：西泽",
+        )
+        assertTrue(reviewPrompt.contains("开场招呼"))
+        assertTrue(reviewPrompt.contains("书面"))
+        assertFalse(reviewPrompt.contains("今晚的风挺舒服的。"))
+        assertFalse(reviewPrompt.contains("正文不要使用角色称呼"))
+
+        val chatPrompt = NazunaPrompts.buildSystemPrompt(
+            mode = NazunaPrompts.Mode.CHAT,
             outputContract = "contract",
             customQuotes = "今晚的风挺舒服的。",
             liveProfile = "【实时双档案】\n对用户的称呼：西泽",
         )
-        assertTrue(prompt.contains("七草荠"))
-        assertTrue(prompt.contains("开场招呼"))
-        assertTrue(prompt.contains("轻度吐槽"))
-        assertTrue(prompt.contains("今晚的风挺舒服的。"))
-        assertFalse(prompt.contains("正文不要使用角色称呼"))
+        assertTrue(chatPrompt.contains("七草荠"))
+        assertTrue(chatPrompt.contains("今晚的风挺舒服的。"))
     }
 
     @Test

@@ -88,6 +88,7 @@ data class DailyReviewEntity(
     val sources: String? = null,
     @ColumnInfo(defaultValue = "''") val title: String = "",
     @ColumnInfo(defaultValue = "''") val userNote: String = "",
+    val confirmedAt: Long? = null,
 )
 
 /** One persisted conversation turn in the future review/insight chat. */
@@ -134,6 +135,7 @@ data class PhasedReviewEntity(
     @ColumnInfo(defaultValue = "''") val title: String = "",
     @ColumnInfo(defaultValue = "''") val userNote: String = "",
     @ColumnInfo(defaultValue = "'PHASED'") val reviewMode: String = "PHASED",
+    val confirmedAt: Long? = null,
 )
 
 @Entity(tableName = "summary_windows", indices = [Index(value = ["endMillis"])])

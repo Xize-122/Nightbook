@@ -43,25 +43,37 @@ class Version040Test {
 
     @Test fun independentStageAndDailySwitches() {
         val plan = SummaryPlan()
-        assertEquals(listOf("FIXED", "FIXED", "FIXED", "FIXED", "DAILY"), plan.windows(date, date, zone).map { it.kind })
-        assertEquals(4, plan.copy(daily = false).windows(date, date, zone).size)
+        assertEquals(listOf("FIXED", "FIXED", "DAILY"), plan.windows(date, date, zone).map { it.kind })
+        assertEquals(2, plan.copy(daily = false).windows(date, date, zone).size)
         assertEquals(listOf("DAILY"), plan.copy(stages = false).windows(date, date, zone).map { it.kind })
         assertTrue(plan.copy(stages = false, daily = false).windows(date, date, zone).isEmpty())
     }
 
     @Test fun delayedRunUsesWallBoundariesAndMidnightBelongsToPreviousDay() {
-        val windows = SummaryPlan().windows(date, date, zone)
+        val legacyPlan = SummaryPlan(
+            fixed = setOf(LocalTime.of(6, 0), LocalTime.NOON, LocalTime.of(18, 0)),
+            from = LocalTime.MIDNIGHT,
+            until = LocalTime.MIDNIGHT,
+            dailyAt = LocalTime.MIDNIGHT,
+        )
+        val windows = legacyPlan.windows(date, date, zone)
         val actualRun = date.atTime(6, 8).atZone(zone).toInstant()
         assertEquals(date.atTime(6, 0).atZone(zone).toInstant(), windows.first { it.end < actualRun }.end)
         val midnight = windows.last()
         assertEquals(date, midnight.reportDate)
         assertEquals(date.plusDays(1).atStartOfDay(zone).toInstant(), midnight.end)
-        val early = SummaryPlan(dailyAt = LocalTime.of(22, 30)).windows(date, date, zone).first { it.kind == "DAILY" }
+        val early = legacyPlan.copy(dailyAt = LocalTime.of(22, 30)).windows(date, date, zone).first { it.kind == "DAILY" }
         assertEquals(date.atTime(22, 30).atZone(zone).toInstant(), early.end)
     }
 
     @Test fun fixedAndIntervalCoincideWithSeparateWindows() {
-        val plan = SummaryPlan(intervalHours = 2)
+        val plan = SummaryPlan(
+            fixed = setOf(LocalTime.of(6, 0), LocalTime.NOON, LocalTime.of(18, 0)),
+            intervalHours = 2,
+            from = LocalTime.MIDNIGHT,
+            until = LocalTime.MIDNIGHT,
+            dailyAt = LocalTime.MIDNIGHT,
+        )
         val next = plan.next(date.atTime(11, 45).atZone(zone).toInstant(), zone)
         assertEquals(3, next.size)
         assertEquals(setOf("FIXED", "INTERVAL"), next.first().map { it.kind }.toSet())
@@ -81,7 +93,12 @@ class Version040Test {
     @Test fun springForwardDoesNotCreateOverlappingWindows() {
         val transition = LocalDate.parse("2026-03-08")
         val ny = ZoneId.of("America/New_York")
-        val plan = SummaryPlan(daily = false, fixed = setOf(LocalTime.of(2, 30), LocalTime.of(3, 0)))
+        val plan = SummaryPlan(
+            daily = false,
+            fixed = setOf(LocalTime.of(2, 30), LocalTime.of(3, 0)),
+            from = LocalTime.MIDNIGHT,
+            until = LocalTime.MIDNIGHT,
+        )
         val windows = plan.windows(transition, transition, ny)
         assertTrue(windows.all { it.start < it.end })
         assertTrue(windows.zipWithNext().all { (first, second) -> first.end == second.start })
