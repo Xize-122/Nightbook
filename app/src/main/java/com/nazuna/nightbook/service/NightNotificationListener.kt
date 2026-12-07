@@ -25,8 +25,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -34,7 +32,6 @@ import java.security.MessageDigest
 
 class NightNotificationListener : NotificationListenerService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var aiFilterJob: Job? = null
     private val appNameCache = HashMap<String, String>()
 
     private lateinit var prefs: AppPrefs
@@ -59,7 +56,6 @@ class NightNotificationListener : NotificationListenerService() {
             val counters = prefs.todayCounters()
             NazunaNotifier.refresh(applicationContext, NazunaStatus.Standby(counters.watched))
         }.onFailure { Log.w(TAG, "Listener connected but refresh failed", it) }
-        scheduleAiFilter()
     }
 
     override fun onListenerDisconnected() {
@@ -173,7 +169,6 @@ class NightNotificationListener : NotificationListenerService() {
             )
             if (!captured) return
             val counters = prefs.recordWatchedNotification()
-            scheduleAiFilter()
             if (transaction == null) {
                 NazunaNotifier.refresh(applicationContext, NazunaStatus.Standby(counters.watched))
                 return
@@ -186,27 +181,6 @@ class NightNotificationListener : NotificationListenerService() {
             throw cancelled
         } catch (error: Exception) {
             Log.e(TAG, "Unable to persist notification event", error)
-        }
-    }
-
-    /**
-     * Debounced batch: wait until a burst settles, then assess all new rows and delete only the
-     * high-confidence casual/ad results. Unassessed/failed rows stay unscreened.
-     */
-    private fun scheduleAiFilter() {
-        if (!prefs.aiMessageFilterEnabled) return
-        if (aiFilterJob?.isActive == true) return
-        aiFilterJob = serviceScope.launch {
-            try {
-                delay(AI_FILTER_DEBOUNCE_MILLIS)
-                AiMessageFilter.screenPending(applicationContext, maxBatches = 3)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                Log.w(TAG, "Listener AI filter failed", error)
-            } finally {
-                aiFilterJob = null
-            }
         }
     }
 
@@ -276,7 +250,6 @@ class NightNotificationListener : NotificationListenerService() {
 
     companion object {
         private const val TAG = "NightNotification"
-        private const val AI_FILTER_DEBOUNCE_MILLIS = 120_000L
 
         @Volatile
         private var connected = false

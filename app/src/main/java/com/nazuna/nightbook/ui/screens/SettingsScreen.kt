@@ -257,6 +257,8 @@ internal fun SettingsScreen(
     var budgetText by rememberSaveable {
         mutableStateOf(String.format(Locale.US, "%.2f", prefs.monthlyBudgetYuan))
     }
+    var budgetGuardEnabled by remember { mutableStateOf(prefs.autoAiBudgetGuardEnabled) }
+    var dailyAutoLimit by remember { mutableIntStateOf(prefs.dailyAutoCallLimit) }
     var tokenInput by remember { mutableLongStateOf(prefs.monthlyInputTokens) }
     var tokenOutput by remember { mutableLongStateOf(prefs.monthlyOutputTokens) }
     var customQuotes by rememberSaveable { mutableStateOf(prefs.userCustomQuotes) }
@@ -326,6 +328,8 @@ internal fun SettingsScreen(
             if (ok) {
                 plan = prefs.summaryPlan
                 onDarkThemeChanged(prefs.darkThemeEnabled)
+                budgetGuardEnabled = prefs.autoAiBudgetGuardEnabled
+                dailyAutoLimit = prefs.dailyAutoCallLimit
                 SummaryScheduler.scheduleNext(appContext)
             }
             onNotify(
@@ -1182,6 +1186,66 @@ internal fun SettingsScreen(
                         color = NightInk.healthy,
                         style = MaterialTheme.typography.labelMedium,
                     )
+                }
+            }
+        }
+        item(key = "settings-auto-guard") {
+            val todayAuto = remember(permissionRefreshTick, dailyAutoLimit, budgetGuardEnabled) {
+                com.nazuna.nightbook.review.ApiUsageTracker(appContext).todayAutoCalls()
+            }
+            val pauseReason = remember(permissionRefreshTick, dailyAutoLimit, budgetGuardEnabled) {
+                SummaryScheduler.autoPauseReason(appContext, prefs)
+            }
+            NightCard(Modifier.fillMaxWidth()) {
+                NightSectionHeader(
+                    title = "省流与额度熔断",
+                    subtitle = "超月预算或达每日上限时自动暂停后台定时复盘，手动操作不受影响",
+                    trailing = {
+                        val badgeText = when (pauseReason) {
+                            "BUDGET_GUARD_PAUSED" -> "预算熔断中"
+                            "DAILY_LIMIT_PAUSED" -> "今日已限流"
+                            else -> "今日自动 $todayAuto/${if (dailyAutoLimit == 0) "∞" else dailyAutoLimit}"
+                        }
+                        NightBadge(badgeText, accent = if (pauseReason != null) NightInk.warning else MintStatus)
+                    },
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("超 100% 预算自动暂停后台任务", color = NightInk.text, style = MaterialTheme.typography.bodyMedium)
+                        Text("达到月预算上限时暂停定时复盘与自动筛选", color = NightInk.muted, style = MaterialTheme.typography.labelSmall)
+                    }
+                    Switch(
+                        checked = budgetGuardEnabled,
+                        onCheckedChange = {
+                            budgetGuardEnabled = it
+                            prefs.autoAiBudgetGuardEnabled = it
+                            onNotify(if (it) "已开启预算硬熔断保护。" else "已关闭预算硬熔断保护。")
+                        },
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("每日后台自动调用上限", color = NightInk.text, style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(0 to "不限", 6 to "6 次/天", 8 to "8 次/天（推荐）", 12 to "12 次/天").forEach { (value, label) ->
+                        FilterChip(
+                            selected = dailyAutoLimit == value,
+                            onClick = {
+                                dailyAutoLimit = value
+                                prefs.dailyAutoCallLimit = value
+                                onNotify("每日后台调用上限已设为：$label")
+                            },
+                            label = { Text(label) },
+                        )
+                    }
                 }
             }
         }

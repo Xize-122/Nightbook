@@ -56,8 +56,14 @@ abstract class NightbookDao {
     abstract suspend fun deleteExpiredNotifLogs(cutoffExclusive: Long, now: Long): Int
 
     @Query(
+        "SELECT COUNT(*) FROM notif_logs WHERE timestamp >= :start AND timestamp < :endExclusive",
+    )
+    abstract suspend fun countAllNotifLogsInRange(start: Long, endExclusive: Long): Long
+
+    @Query(
         "SELECT * FROM notif_logs WHERE aiScreened = 0 AND (retryAt IS NULL OR retryAt <= :now) " +
-            "ORDER BY CASE WHEN timestamp >= :start AND timestamp < :end THEN 0 ELSE 1 END, timestamp ASC, id ASC LIMIT :limit",
+            "AND (:start = -9223372036854775808 OR :end = -9223372036854775808 OR (timestamp >= :start AND timestamp < :end)) " +
+            "ORDER BY timestamp ASC, id ASC LIMIT :limit",
     )
     abstract suspend fun unscreenedNotifLogs(limit: Int, now: Long, start: Long, end: Long): List<NotifLogEntity>
 
@@ -480,6 +486,51 @@ abstract class NightbookDao {
     @Query("SELECT COUNT(*) FROM screenshot_inbox WHERE state = 'PENDING'")
     abstract suspend fun pendingScreenshots(): Int
 
+    @Query("DELETE FROM screenshot_inbox WHERE state != 'PENDING' AND capturedAt >= :start AND capturedAt < :endExclusive")
+    abstract suspend fun deleteProcessedScreenshotsInRange(start: Long, endExclusive: Long): Int
+
+    @Query("UPDATE daily_reviews SET confirmedAt = :confirmedAt WHERE date = :date")
+    abstract suspend fun markDailyReviewConfirmed(date: String, confirmedAt: Long): Int
+
+    @Query("UPDATE phased_reviews SET confirmedAt = :confirmedAt WHERE id = :id")
+    abstract suspend fun markPhasedReviewConfirmed(id: Long, confirmedAt: Long): Int
+
+    @Transaction
+    open suspend fun deleteReviewAssociatedDataInRange(start: Long, endExclusive: Long): Int {
+        if (endExclusive <= start) return 0
+        val deletedLogs = deleteNotifLogsInRange(start, endExclusive)
+        deleteProcessedScreenshotsInRange(start, endExclusive)
+        return deletedLogs
+    }
+
+    @Transaction
+    open suspend fun confirmDailyReviewAndClean(
+        date: String,
+        start: Long?,
+        endExclusive: Long?,
+        deleteAssociated: Boolean,
+        now: Long = System.currentTimeMillis(),
+    ): Int {
+        markDailyReviewConfirmed(date, now)
+        return if (deleteAssociated && start != null && endExclusive != null && endExclusive > start) {
+            deleteReviewAssociatedDataInRange(start, endExclusive)
+        } else 0
+    }
+
+    @Transaction
+    open suspend fun confirmPhasedReviewAndClean(
+        id: Long,
+        start: Long?,
+        endExclusive: Long?,
+        deleteAssociated: Boolean,
+        now: Long = System.currentTimeMillis(),
+    ): Int {
+        markPhasedReviewConfirmed(id, now)
+        return if (deleteAssociated && start != null && endExclusive != null && endExclusive > start) {
+            deleteReviewAssociatedDataInRange(start, endExclusive)
+        } else 0
+    }
+
     @Query("DELETE FROM daily_reviews WHERE date = :date")
     abstract suspend fun deleteDailyReview(date: String): Int
 
@@ -598,6 +649,12 @@ abstract class NightbookDao {
         detachSummaryWindowReview(id)
         return deletePhasedReview(id)
     }
+
+    @Query(
+        "SELECT * FROM phased_reviews WHERE reviewMode = 'PHASED' " +
+            "AND endMillis > :start AND startMillis < :endExclusive ORDER BY startMillis ASC, id ASC",
+    )
+    abstract suspend fun phasedReviewsIntersecting(start: Long, endExclusive: Long): List<PhasedReviewEntity>
 
     @Query("UPDATE phased_reviews SET title = :title, userNote = :userNote WHERE id = :id")
     abstract suspend fun updatePhasedReviewMeta(id: Long, title: String, userNote: String): Int

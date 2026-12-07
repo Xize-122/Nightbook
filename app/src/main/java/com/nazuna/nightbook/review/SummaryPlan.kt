@@ -10,12 +10,12 @@ import java.time.ZoneId
 data class SummaryPlan(
     val stages: Boolean = true,
     val daily: Boolean = true,
-    val fixed: Set<LocalTime> = setOf(LocalTime.of(6, 0), LocalTime.NOON, LocalTime.of(18, 0)),
+    val fixed: Set<LocalTime> = setOf(LocalTime.NOON),
     val intervalHours: Int = 0,
     val days: Set<DayOfWeek> = DayOfWeek.entries.toSet(),
     val from: LocalTime = LocalTime.MIDNIGHT,
-    val until: LocalTime = LocalTime.MIDNIGHT,
-    val dailyAt: LocalTime = LocalTime.MIDNIGHT,
+    val until: LocalTime = LocalTime.of(18, 0),
+    val dailyAt: LocalTime = LocalTime.of(23, 0),
 ) {
     fun windows(first: LocalDate, last: LocalDate, zone: ZoneId): List<SummaryWindow> {
         val windows = mutableListOf<SummaryWindow>()

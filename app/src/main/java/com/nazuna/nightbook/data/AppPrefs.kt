@@ -202,7 +202,28 @@ class AppPrefs(context: Context) {
 
     var summaryPlan: SummaryPlan
         get() {
-            store.getString("summaryPlan", null)?.let { return decodeSummaryPlan(it) }
+            store.getString("summaryPlan", null)?.let { raw ->
+                val decoded = decodeSummaryPlan(raw)
+                if (!store.getBoolean("summaryPlanV052Migrated", false)) {
+                    store.edit().putBoolean("summaryPlanV052Migrated", true).apply()
+                    val oldDefault = SummaryPlan(
+                        stages = true,
+                        daily = true,
+                        fixed = setOf(LocalTime.of(6, 0), LocalTime.NOON, LocalTime.of(18, 0)),
+                        intervalHours = 0,
+                        days = DayOfWeek.entries.toSet(),
+                        from = LocalTime.MIDNIGHT,
+                        until = LocalTime.MIDNIGHT,
+                        dailyAt = LocalTime.MIDNIGHT,
+                    )
+                    if (decoded == oldDefault) {
+                        val upgradedPlan = SummaryPlan()
+                        summaryPlan = upgradedPlan
+                        return upgradedPlan
+                    }
+                }
+                return decoded
+            }
             val upgraded = runCatching {
                 val info = app.packageManager.getPackageInfo(app.packageName, 0)
                 info.lastUpdateTime > info.firstInstallTime
@@ -211,16 +232,19 @@ class AppPrefs(context: Context) {
             val plan = if (!legacy) SummaryPlan() else SummaryPlan(
                 stages = autoSummaryMode != AutoSummaryMode.OFF,
                 fixed = if (autoSummaryMode == AutoSummaryMode.EVERY_2H) emptySet()
-                    else setOf(LocalTime.NOON, LocalTime.of(18, 0)),
+                    else setOf(LocalTime.NOON),
                 intervalHours = if (autoSummaryMode == AutoSummaryMode.EVERY_2H) 2 else 0,
+                until = if (autoSummaryMode == AutoSummaryMode.EVERY_2H) LocalTime.MIDNIGHT else LocalTime.of(18, 0),
                 dailyAt = LocalTime.parse(reviewTime),
             )
+            store.edit().putBoolean("summaryPlanV052Migrated", true).apply()
             summaryPlan = plan
             return plan
         }
         set(plan) {
             synchronized(summaryPlanLock) {
                 store.edit().putString("summaryPlan", encodeSummaryPlan(plan))
+                    .putBoolean("summaryPlanV052Migrated", true)
                     .putLong("summaryCursor", System.currentTimeMillis())
                     .apply()
             }
@@ -252,6 +276,14 @@ class AppPrefs(context: Context) {
         get() = store.getBoolean("darkThemeEnabled", false)
         set(value) = store.edit().putBoolean("darkThemeEnabled", value).apply()
 
+    var autoAiBudgetGuardEnabled: Boolean
+        get() = store.getBoolean("autoAiBudgetGuardEnabled", true)
+        set(value) = store.edit().putBoolean("autoAiBudgetGuardEnabled", value).apply()
+
+    var dailyAutoCallLimit: Int
+        get() = store.getInt("dailyAutoCallLimit", 8).coerceIn(0, 50)
+        set(value) = store.edit().putInt("dailyAutoCallLimit", value.coerceIn(0, 50)).apply()
+
     fun exportSummaryPlan(): String = encodeSummaryPlan(summaryPlan)
 
     /** Exports non-secret portable preferences (persona, quotes, impression, model pool, whitelist). */
@@ -270,6 +302,8 @@ class AppPrefs(context: Context) {
             .put("notificationWhitelist", JSONArray(notificationWhitelist.sorted()))
             .put("screenshotMode", screenshotMode)
             .put("darkThemeEnabled", darkThemeEnabled)
+            .put("autoAiBudgetGuardEnabled", autoAiBudgetGuardEnabled)
+            .put("dailyAutoCallLimit", dailyAutoCallLimit)
             .put("aiMessageFilterEnabled", aiMessageFilterEnabled)
             .put("monthlyBudgetYuan", monthlyBudgetYuan)
             .put("tomorrowOverride", tomorrowOverride.name)
@@ -314,6 +348,12 @@ class AppPrefs(context: Context) {
         val mode = json.optString("screenshotMode", "")
         if (mode in setOf("PROMPT", "SILENT", "OFF")) screenshotMode = mode
         if (json.has("darkThemeEnabled")) darkThemeEnabled = json.optBoolean("darkThemeEnabled", false)
+        if (json.has("autoAiBudgetGuardEnabled")) {
+            autoAiBudgetGuardEnabled = json.optBoolean("autoAiBudgetGuardEnabled", true)
+        }
+        if (json.has("dailyAutoCallLimit")) {
+            dailyAutoCallLimit = json.optInt("dailyAutoCallLimit", 8)
+        }
         if (json.has("aiMessageFilterEnabled")) aiMessageFilterEnabled = json.optBoolean("aiMessageFilterEnabled", true)
         val budget = json.optDouble("monthlyBudgetYuan", Double.NaN)
         if (budget.isFinite() && budget >= 0.0) monthlyBudgetYuan = budget

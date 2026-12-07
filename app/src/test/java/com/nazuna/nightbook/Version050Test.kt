@@ -61,29 +61,38 @@ class Version050Test {
         }
 
         val selection = selectReviewNotifications(logs)
-        assertEquals(24, selection.selected.size)
-        assertEquals(6, selection.droppedCount)
+        assertEquals(15, selection.selected.size)
+        assertEquals(15, selection.droppedCount)
         assertTrue(selection.truncatedCount >= 1)
         val first = selection.selected.first { it.id == 1L }
-        assertTrue(first.content.length > 150)
+        assertTrue(first.content.length > 120)
         assertTrue(first.content.contains("周五15:00前提交方案"))
     }
 
     @Test
-    fun reviewPromptKeepsGreetingAndNeutralAssistantToneWithoutContradiction() {
-        val prompt = NazunaPrompts.buildSystemPrompt(
+    fun reviewPromptKeepsCompactWrittenStyleWhileChatKeepsQuotes() {
+        val reviewPrompt = NazunaPrompts.buildSystemPrompt(
             mode = NazunaPrompts.Mode.REVIEW,
+            outputContract = "contract",
+            customQuotes = "保持简洁干练。",
+            liveProfile = "【开场称谓】助手称谓：日迹助手；对用户称呼：你",
+        )
+        assertTrue(reviewPrompt.contains("日迹手帐"))
+        assertTrue(reviewPrompt.contains("开场招呼"))
+        assertTrue(reviewPrompt.contains("书面"))
+        assertFalse(reviewPrompt.contains("保持简洁干练。"))
+        assertFalse(reviewPrompt.contains("七草荠"))
+        assertFalse(reviewPrompt.contains("吸血鬼"))
+
+        val chatPrompt = NazunaPrompts.buildSystemPrompt(
+            mode = NazunaPrompts.Mode.CHAT,
             outputContract = "contract",
             customQuotes = "保持简洁干练。",
             liveProfile = "【实时双档案】\n对用户的称呼：你",
         )
-        assertTrue(prompt.contains("日迹手帐"))
-        assertTrue(prompt.contains("开场招呼"))
-        assertTrue(prompt.contains("清晰、克制"))
-        assertTrue(prompt.contains("保持简洁干练。"))
-        assertFalse(prompt.contains("七草荠"))
-        assertFalse(prompt.contains("吸血鬼"))
-        assertFalse(prompt.contains("正文不要使用角色称呼"))
+        assertTrue(chatPrompt.contains("保持简洁干练。"))
+        assertTrue(chatPrompt.contains("日迹手帐"))
+        assertFalse(chatPrompt.contains("七草荠"))
     }
 
     @Test

@@ -2,11 +2,11 @@
 
 一款本地优先的 Android 智能手帐与复盘助手：通知筛选与自动记账、截屏识图、手机使用统计、每日/阶段/工作表 AI 复盘、待办日历与多模型对话。
 
-本分支（`edition/public-v0.5.1.1`）为基于 **`v0.5.1.1`** 完整内核重构的**大众公开并行版**：采用现代极简浅色/深色双主题设计，完全去除个人二次元风格与第三方版权素材，使用独立包名与全新正式签名，可与个人版同机并存。
+本分支（`edition/public-v0.5.2`）为基于 **`v0.5.2`** 完整省流内核重构的**大众公开并行版**：采用现代极简浅色/深色双主题设计，完全去除个人二次元风格与第三方版权素材，使用独立包名与全新正式签名，可与个人版同机并存。
 
 - 应用名：**日迹手帐 / Nightbook**
 - 包名：`com.nightbook.journal`
-- 版本：`0.5.1.1`（`versionCode = 22`，Release Tag：`v0.5.1.1-public`），Room v8
+- 版本：`0.5.2`（`versionCode = 23`，Release Tag：`v0.5.2-public`），Room v9
 - `minSdk 26` / `targetSdk 34`
 - Kotlin + Jetpack Compose + Material 3 + Room + OkHttp
 
@@ -29,5 +29,5 @@
 
 ## 发布产物
 
-- GitHub Release：`v0.5.1.1-public`（独立于个人版 `v0.5.1.1`，不覆盖个人版文件）
-- 详细验证报告见 `docs/verification/v0.5.1.1-public.md`
+- GitHub Release：`v0.5.2-public`（独立于个人版 `v0.5.2`，不覆盖个人版文件，可直接覆盖升级 `v0.5.1.1-public`）
+- 详细验证报告见 `docs/verification/v0.5.2-public.md`

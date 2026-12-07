@@ -4,11 +4,11 @@ import com.nazuna.nightbook.data.NotifLogEntity
 import com.nazuna.nightbook.data.TransactionEntity
 import org.json.JSONObject
 
-private const val WORKBOOK_CHAR_LIMIT = 18_000
-private const val MAX_NOTIF_PER_APP = 24
-private const val MAX_NOTIF_TOTAL = 120
-private const val MAX_NOTIF_TITLE_CHARS = 120
-private const val MAX_NOTIF_CONTENT_CHARS = 260
+private const val WORKBOOK_CHAR_LIMIT = 14_000
+private const val MAX_NOTIF_PER_APP = 15
+private const val MAX_NOTIF_TOTAL = 60
+private const val MAX_NOTIF_TITLE_CHARS = 90
+private const val MAX_NOTIF_CONTENT_CHARS = 160
 private val whitespace = Regex("\\s+")
 private val notificationNoise = Regex(
     """正在运行|后台运行|电量|充电中|USB|已连接到|WLAN|蓝牙|正在下载|下载完成|更新可用|正在同步|备份中|""" +
@@ -46,6 +46,20 @@ internal data class ReviewNotificationSelection(
 
 internal fun reviewNotifications(rows: List<NotifLogEntity>): List<NotifLogEntity> =
     selectReviewNotifications(rows).selected
+
+/**
+ * Excludes raw notifications already covered by saved stage review windows so daily review
+ * never feeds and bills the same raw notifications twice.
+ */
+internal fun filterUncoveredNotifications(
+    rows: List<NotifLogEntity>,
+    coveredRanges: List<Pair<Long, Long>>,
+): List<NotifLogEntity> {
+    if (coveredRanges.isEmpty()) return rows
+    return rows.filter { row ->
+        coveredRanges.none { (start, end) -> row.timestamp >= start && row.timestamp < end }
+    }
+}
 
 internal fun selectReviewNotifications(rows: List<NotifLogEntity>): ReviewNotificationSelection {
     val candidates = rows.mapNotNull { row ->

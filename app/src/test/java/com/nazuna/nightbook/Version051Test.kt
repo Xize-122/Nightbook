@@ -41,6 +41,8 @@ class Version051Test {
             daily = false,
             fixed = setOf(LocalTime.of(6, 0), LocalTime.NOON, LocalTime.of(18, 0)),
             intervalHours = 6,
+            from = LocalTime.MIDNIGHT,
+            until = LocalTime.MIDNIGHT,
         )
         val windows = plan.windows(date, date, zone)
         assertEquals(4, windows.size)

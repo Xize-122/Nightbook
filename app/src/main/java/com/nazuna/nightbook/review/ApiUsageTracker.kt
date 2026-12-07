@@ -66,6 +66,8 @@ internal class ApiUsageTracker(context: Context) {
         grouped
     }
 
+    fun todayAutoCalls(): Int = today()[ApiUsageSource.AUTO_REVIEW]?.calls ?: 0
+
     companion object {
         private val changes = MutableStateFlow(0L)
         val updates = changes.asStateFlow()

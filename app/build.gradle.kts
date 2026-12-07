@@ -19,8 +19,8 @@ android {
         applicationId = "com.nightbook.journal"
         minSdk = 26
         targetSdk = 34
-        versionCode = 22
-        versionName = "0.5.1.1"
+        versionCode = 23
+        versionName = "0.5.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

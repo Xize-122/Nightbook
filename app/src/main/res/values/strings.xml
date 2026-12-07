@@ -116,7 +116,7 @@
     <string name="permission_usage">使用情况访问权</string>
     <string name="permission_usage_desc">用于统计亮屏时长、解锁次数与作息参考。</string>
     <string name="permission_battery">忽略电池优化</string>
-    <string name="permission_battery_desc">提升后台保活与定时复盘的准时触发率。</string>
+    <string name="permission_battery_desc">提升后台保活与 12:00 / 18:00 / 23:00 定时复盘的准时触发率。</string>
     <string name="permission_photo">读取照片权限</string>
     <string name="permission_photo_desc">用于监听新截屏并进入待确认收件箱，不读取无关相册。</string>
     <string name="permission_granted">正常</string>
@@ -331,7 +331,7 @@
     <string name="settings_balance_refresh_first">请先刷新一次真实余额后再校准。</string>
     <string name="settings_balance_calibrated">已按当前余额校准月初基线。</string>
     <string name="settings_profiles_title">表达风格补充与长期印象</string>
-    <string name="settings_profiles_hint">风格补充会作为语气参考附加到对话与复盘；长期印象档案由双周复盘持续维护。</string>
+    <string name="settings_profiles_hint">风格补充与双档案仅用于「助手」对话与任务拆解；复盘采用精简固定提示词以大幅节省 Token。</string>
     <string name="settings_quotes_label">自定义语气 / 提示词补充</string>
     <string name="settings_quotes_hint">最多 4000 字，可用于补充偏好风格或常用口吻，不覆盖事实与数据边界。</string>
     <string name="settings_impression_label">用户长期印象档案</string>
@@ -360,15 +360,15 @@
     <string name="settings_cleanup_confirm">确认清理</string>
     <string name="phase_effective_window">本次统计时段：%1$s</string>
     <string name="settings_persona_kernel_title">智能助手内核</string>
-    <string name="settings_persona_version">Nightbook v0.5.1.1 · Public Edition</string>
-    <string name="settings_persona_kernel_hint">内置清晰、克制且注重事实精度的通用手帐助手内核。你可以在上方自定义助手称谓、用户称呼与双档案，打造贴合个人习惯的 AI 复盘体验。</string>
+    <string name="settings_persona_version">Nightbook v0.5.2 · Public Edition</string>
+    <string name="settings_persona_kernel_hint">完整助手设定、双档案与 4000 字风格补充专用于「助手」对话与任务拆解；阶段、全天与双周复盘采用极简固定提示词（1 句开场问候 + 理性书面正文），显著降低日常额度消耗。</string>
 
 
     <string name="settings_ai_filter_title">AI 消息筛选</string>
-    <string name="settings_ai_filter_hint">评估后排除高置信度闲聊、广告和垃圾信息。</string>
-    <string name="settings_ai_filter_body">模型评估前会脱敏标题和正文。高置信度的无关通知从总结中排除，48 小时内可在最近排除中恢复。交易、待办和总结历史继续保留。</string>
-    <string name="settings_ai_filter_toggle">自动筛选新通知</string>
-    <string name="settings_ai_filter_toggle_hint">延迟两分钟成批处理，复盘前也会补筛。</string>
+    <string name="settings_ai_filter_hint">仅在复盘时一次性批量筛选，平时监听只本机留存、不消耗额度。</string>
+    <string name="settings_ai_filter_body">白名单通知先经本机脱敏与扩展规则预过滤（自动拦截系统/媒体/纯寒暄/促销营销），仅在复盘触发时一次性按批（每批最多 45 条）交由模型筛选，排除项 48 小时内可恢复。</string>
+    <string name="settings_ai_filter_toggle">复盘前启用 AI 消息筛选</string>
+    <string name="settings_ai_filter_toggle_hint">平时通知不触发 AI；到复盘时段才对该时段数据一次性筛选。</string>
     <string name="settings_ai_filter_rule">排除要求每个片段均达到 0.85 置信度，本地规则优先保留会议、金额、安全和行动线索。</string>
     <string name="settings_ai_filter_run">立即筛选</string>
     <string name="settings_ai_filter_running">筛选中…</string>
