@@ -31,7 +31,8 @@
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="false"
-        android:icon="@drawable/avatar_nazuna"
+        android:icon="@mipmap/ic_launcher_midnight"
+        android:roundIcon="@mipmap/ic_launcher_midnight"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/NightbookWindow"
@@ -58,7 +59,8 @@
             android:name=".LauncherDefault"
             android:enabled="true"
             android:exported="true"
-            android:icon="@drawable/avatar_nazuna"
+            android:icon="@mipmap/ic_launcher_midnight"
+            android:roundIcon="@mipmap/ic_launcher_midnight"
             android:label="@string/app_name"
             android:targetActivity=".MainActivity">
             <intent-filter>
@@ -71,7 +73,8 @@
             android:name=".LauncherNeonNight"
             android:enabled="false"
             android:exported="true"
-            android:icon="@drawable/ic_nazuna_note"
+            android:icon="@mipmap/ic_launcher_blush"
+            android:roundIcon="@mipmap/ic_launcher_blush"
             android:label="@string/launcher_neon_night"
             android:targetActivity=".MainActivity">
             <intent-filter>
@@ -84,7 +87,8 @@
             android:name=".LauncherMinimalMoon"
             android:enabled="false"
             android:exported="true"
-            android:icon="@drawable/ic_nazuna_status"
+            android:icon="@mipmap/ic_launcher_vending"
+            android:roundIcon="@mipmap/ic_launcher_vending"
             android:label="@string/launcher_minimal_moon"
             android:targetActivity=".MainActivity">
             <intent-filter>
@@ -134,6 +138,19 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>
+        </receiver>
+
+        <!-- 2x2 桌面昼夜实时小组件 -->
+        <receiver
+            android:name=".widget.NightbookWidgetProvider"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/nightbook_widget_info" />
         </receiver>
     </application>
 

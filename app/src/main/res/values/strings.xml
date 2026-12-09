@@ -379,4 +379,5 @@
     <string name="settings_ai_filter_disabled_hint">先打开自动筛选开关。</string>
     <string name="settings_ai_filter_failed">筛选失败：%1$s</string>
     <string name="settings_ai_filter_done">评估 %1$d 条，排除 %2$d 条，保留 %3$d 条。</string>
+    <string name="widget_nightbook_desc">实时昼夜立绘、第 N 夜、今夜血味与陪睡屋快捷入口</string>
 </resources>

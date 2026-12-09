@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Crescent moon & two delicate night stars inside the 66dp safe zone -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M58.5,31.5 C46.8,31.5 37.5,41.0 37.5,52.8 C37.5,64.6 46.8,74.2 58.5,74.2 C63.2,74.2 67.5,72.6 71.0,70.0 C67.7,70.6 64.2,70.1 61.0,68.3 C53.1,63.9 50.2,53.9 54.6,45.9 C56.7,42.1 60.1,39.4 64.0,38.1 C62.3,33.9 60.6,31.5 58.5,31.5 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M67,38 L68.6,42.4 L73,44 L68.6,45.6 L67,50 L65.4,45.6 L61,44 L65.4,42.4 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M34,37 L35,39.5 L37.5,40.5 L35,41.5 L34,44 L33,41.5 L30.5,40.5 L33,39.5 Z" />
+</vector>

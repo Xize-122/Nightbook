@@ -292,7 +292,7 @@ abstract class NightbookDao {
         return removeTodo(id)
     }
 
-    @Query("UPDATE todos SET date = :newDate WHERE id = :id")
+    @Query("UPDATE todos SET date = :newDate, deferCount = CASE WHEN date != '' AND :newDate > date THEN deferCount + 1 ELSE deferCount END WHERE id = :id")
     abstract suspend fun rescheduleTodo(id: Long, newDate: String): Int
 
     @Query("UPDATE todos SET status = :status, completedAt = CASE WHEN :status = 'DONE' THEN COALESCE(completedAt, :now) ELSE NULL END WHERE id = :id")
@@ -555,6 +555,41 @@ abstract class NightbookDao {
 
     @Query("SELECT * FROM daily_reviews ORDER BY date DESC")
     abstract fun observeReviewHistory(): Flow<List<DailyReviewEntity>>
+
+    @Query("SELECT * FROM daily_reviews ORDER BY date DESC LIMIT :limit")
+    abstract fun observeRecentDailyReviews(limit: Int = 30): Flow<List<DailyReviewEntity>>
+
+    @Query("SELECT MIN(date) FROM daily_reviews")
+    abstract suspend fun earliestDailyReviewDate(): String?
+
+    @Query("SELECT MIN(timestamp) FROM transactions")
+    abstract suspend fun earliestTransactionTimestamp(): Long?
+
+    @Query("SELECT * FROM transactions WHERE status = 'CONFIRMED' AND timestamp >= :start ORDER BY timestamp DESC")
+    abstract suspend fun confirmedTransactionsSince(start: Long): List<TransactionEntity>
+
+    @Query("SELECT * FROM notif_logs WHERE timestamp >= :start ORDER BY timestamp ASC")
+    abstract suspend fun notifLogsSince(start: Long): List<NotifLogEntity>
+
+    // ----- Night BGM logs (local only, never sent to AI screening) -----
+
+    @Insert
+    abstract suspend fun insertNightBgm(row: NightBgmEntity): Long
+
+    @Query("SELECT * FROM night_bgm_logs ORDER BY timestamp DESC, id DESC LIMIT 1")
+    abstract suspend fun latestNightBgm(): NightBgmEntity?
+
+    @Query("SELECT * FROM night_bgm_logs WHERE date = :date ORDER BY timestamp DESC, id DESC")
+    abstract suspend fun nightBgmsForDate(date: String): List<NightBgmEntity>
+
+    @Query("SELECT * FROM night_bgm_logs WHERE date = :date ORDER BY timestamp DESC, id DESC")
+    abstract fun observeNightBgmsForDate(date: String): Flow<List<NightBgmEntity>>
+
+    @Query("SELECT * FROM night_bgm_logs WHERE timestamp >= :start AND timestamp < :endExclusive ORDER BY timestamp DESC, id DESC")
+    abstract suspend fun nightBgmsInRange(start: Long, endExclusive: Long): List<NightBgmEntity>
+
+    @Query("SELECT * FROM night_bgm_logs ORDER BY timestamp DESC, id DESC LIMIT :limit")
+    abstract fun observeRecentNightBgms(limit: Int = 40): Flow<List<NightBgmEntity>>
 
     @Query("SELECT * FROM daily_reviews WHERE date >= :start AND date < :endExclusive ORDER BY date DESC")
     abstract fun observeDailyReviews(start: String, endExclusive: String): Flow<List<DailyReviewEntity>>

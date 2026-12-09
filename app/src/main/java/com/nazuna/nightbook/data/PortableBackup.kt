@@ -10,7 +10,8 @@ import java.time.LocalDate
 /** Whitelisted user tables only. Photos, device-specific screenshot URIs and credentials are local. */
 object PortableBackup {
     private val tables = listOf("notif_logs", "transactions", "todos", "daily_reviews",
-        "chat_messages", "monthly_stats", "phased_reviews", "summary_windows", "dual_profile_entries")
+        "chat_messages", "monthly_stats", "phased_reviews", "summary_windows", "dual_profile_entries",
+        "night_bgm_logs")
     private const val FORMAT = "nightbook-backup"
 
     suspend fun export(database: NightbookDatabase, prefs: AppPrefs): String = database.withTransaction {
@@ -61,8 +62,9 @@ object PortableBackup {
         val last = root.getLong("summaryLastSuccess").also { require(it in 0..(now + 86_400_000)) }
         database.withTransaction {
             val db = database.openHelper.writableDatabase
-            // Older v2 exports do not contain profiles. Preserve local entries when restoring one.
-            val restoreTables = tables.filter { it != "dual_profile_entries" || payload.has(it) }
+            // Older v2 exports do not contain profiles or BGM logs. Preserve local entries when restoring one.
+            val optionalTables = setOf("dual_profile_entries", "night_bgm_logs")
+            val restoreTables = tables.filter { it !in optionalTables || payload.has(it) }
             val decoded = restoreTables.associateWith { table -> decodeRows(db, table, payload.getJSONArray(table)) }
             db.execSQL("DELETE FROM screenshot_inbox WHERE state LIKE 'SAVED:%'")
             for (table in restoreTables.asReversed()) db.execSQL("DELETE FROM $table")
@@ -122,11 +124,14 @@ object PortableBackup {
             table == "transactions" && column == "itemTitle" -> ""
             table == "summary_windows" && column == "retryCount" -> 0L
             table == "todos" && column == "similarityNote" -> JSONObject.NULL
+            table == "todos" && column == "deferCount" -> 0L
             table == "phased_reviews" && column == "tableName" -> JSONObject.NULL
             table == "phased_reviews" && column == "reviewMode" ->
                 if ((row.opt("tableName") as? String)?.isNotBlank() == true) "WORKBOOK" else "PHASED"
             table in setOf("daily_reviews", "phased_reviews") && column in setOf("title", "userNote") -> ""
             table in setOf("daily_reviews", "phased_reviews") && column == "confirmedAt" -> JSONObject.NULL
+            table == "daily_reviews" && column == "nightNumber" -> JSONObject.NULL
+            table == "daily_reviews" && column in setOf("nextPreview", "bloodFlavor") -> ""
             else -> row.get(column)
         }
     }

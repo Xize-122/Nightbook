@@ -76,14 +76,14 @@ sealed class NazunaStatus(
         val budget: Double,
     ) : NazunaStatus(true, ID_BUDGET) {
         override val title: String = if (percent >= 100) {
-            "【七草荠把你的钱包按住了】"
+            "【七草荠进入贫血保护】"
         } else {
-            "【七草荠瞥了一眼账本】"
+            "【七草荠瞥了一眼血库】"
         }
         override val body: String = if (percent >= 100) {
-            "AI 预算已经花完：已花 ¥${formatAmount(spent)} / 预算 ¥${formatAmount(budget)}。接下来省着点。"
+            "血库见底：本月已用 ¥${formatAmount(spent)} / 预算 ¥${formatAmount(budget)}，后台自动复盘先歇会儿。"
         } else {
-            "AI 预算用掉 80%：已花 ¥${formatAmount(spent)} / 预算 ¥${formatAmount(budget)}。"
+            "血库已消耗 80%：本月已用 ¥${formatAmount(spent)} / 预算 ¥${formatAmount(budget)}，省着点喝。"
         }
     }
 

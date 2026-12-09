@@ -5,6 +5,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 
+import com.nazuna.nightbook.widget.NightbookWidgetProvider
+
 /** Re-arms wall-clock summaries after restart, upgrade, or a clock or permission change. */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -15,6 +17,7 @@ class BootReceiver : BroadcastReceiver() {
             Intent.ACTION_TIMEZONE_CHANGED,
             AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED,
             "android.intent.action.QUICKBOOT_POWERON" -> {
+                NightbookWidgetProvider.requestUpdate(context)
                 val pending = goAsync()
                 SummaryScheduler.scheduleNext(context).invokeOnCompletion { pending.finish() }
             }

@@ -1193,13 +1193,23 @@ internal fun SettingsScreen(
                 SummaryScheduler.autoPauseReason(appContext, prefs)
             }
             NightCard(Modifier.fillMaxWidth()) {
+                val spentYuan = if (prefs.monthStartBalance > 0.0 && prefs.lastKnownBalance > 0.0) {
+                    (prefs.monthStartBalance - prefs.lastKnownBalance).coerceAtLeast(0.0)
+                } else 0.0
+                val bloodSummary = com.nazuna.nightbook.review.BloodBankVoice.statusSummary(
+                    spentYuan = spentYuan,
+                    budgetYuan = prefs.monthlyBudgetYuan,
+                    todayAutoCalls = todayAuto,
+                    dailyLimit = dailyAutoLimit,
+                    autoPaused = pauseReason != null,
+                )
                 NightSectionHeader(
-                    title = "省流与额度熔断",
-                    subtitle = "超月预算或达每日上限时自动暂停后台定时复盘，手动操作不受影响",
+                    title = "血库与贫血熔断（省流保护）",
+                    subtitle = bloodSummary,
                     trailing = {
                         val badgeText = when (pauseReason) {
-                            "BUDGET_GUARD_PAUSED" -> "预算熔断中"
-                            "DAILY_LIMIT_PAUSED" -> "今日已限流"
+                            "BUDGET_GUARD_PAUSED" -> "贫血熔断中"
+                            "DAILY_LIMIT_PAUSED" -> "今日喝太猛"
                             else -> "今日自动 $todayAuto/${if (dailyAutoLimit == 0) "∞" else dailyAutoLimit}"
                         }
                         NightBadge(badgeText, accent = if (pauseReason != null) NightInk.warning else MintStatus)
@@ -1541,6 +1551,9 @@ internal fun SettingsScreen(
                 onNotify("角色人设已保存。")
             }
         }
+        item(key = "settings-covenant-prefs") {
+            NightCovenantPreferencesCard(prefs, onNotify)
+        }
         item(key = "settings-dual-profile") {
             DualProfileSettings(dao, userProfiles, characterProfiles, onNotify)
         }
@@ -1553,7 +1566,7 @@ internal fun SettingsScreen(
     fun LazyListScope.dataSettings() {
         item(key = "settings-version") {
             val version = remember(context) {
-                context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.5.1.1"
+                context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.6.0"
             }
             val databaseStatus by produceState("正在检查数据库…", database) {
                 value = try {

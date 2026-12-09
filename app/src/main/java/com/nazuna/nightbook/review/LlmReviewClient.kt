@@ -43,6 +43,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -66,6 +67,7 @@ data class ChatTurn(
 data class ChatReply(
     val content: String,
     val reasoningContent: String,
+    val mood: NazunaMood? = null,
 )
 
 data class RecognizedBill(
@@ -186,6 +188,7 @@ object LlmReviewClient {
         prefs: AppPrefs,
         mode: NazunaPrompts.Mode,
         contract: String,
+        runtimeMoodHint: String = "",
     ): String {
         val isReviewMode = mode in setOf(NazunaPrompts.Mode.REVIEW, NazunaPrompts.Mode.WINDOWED, NazunaPrompts.Mode.WORKBOOK)
         val liveProfile = if (isReviewMode) {
@@ -199,8 +202,60 @@ object LlmReviewClient {
             outputContract = contract,
             customQuotes = if (isReviewMode) "" else prefs.userCustomQuotes,
             liveProfile = liveProfile,
+            runtimeMoodHint = runtimeMoodHint,
         )
     }
+
+    internal suspend fun resolveNightAnchor(prefs: AppPrefs, dao: com.nazuna.nightbook.data.NightbookDao, zone: ZoneId): LocalDate? {
+        val custom = prefs.covenantStartDate
+        if (custom.isNotBlank()) {
+            runCatching { LocalDate.parse(custom) }.getOrNull()?.let { return it }
+        }
+        val earliestReview = dao.earliestDailyReviewDate()?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+        val earliestTx = dao.earliestTransactionTimestamp()?.let {
+            Instant.ofEpochMilli(it).atZone(zone).toLocalDate()
+        }
+        return listOfNotNull(earliestReview, earliestTx).minOrNull()
+    }
+
+    private suspend fun buildChatRuntimeMoodHint(app: Context, prefs: AppPrefs): String = runCatching {
+        val zone = ZoneId.systemDefault()
+        val nowTime = LocalTime.now(zone)
+        val today = LocalDate.now(zone)
+        val phase = NightPhase.forTime(nowTime)
+        val dao = NightbookDatabase.get(app).dao()
+        val dayStart = today.atStartOfDay(zone).toInstant().toEpochMilli()
+        val nowMillis = System.currentTimeMillis()
+        val notifs = dao.notifLogsInRange(dayStart, nowMillis)
+        val txs = dao.transactionsInRange(dayStart, nowMillis)
+        val todos = dao.todosInRange(today.toString(), today.plusDays(1).toString())
+        val phone = PhoneStatsCollector.collect(app, dayStart, nowMillis, zone)
+        val eveningWork = notifs.count {
+            val h = Instant.ofEpochMilli(it.timestamp).atZone(zone).hour
+            (h >= 19 || h < 5) && BloodFlavorEngine.isWorkNotification(it)
+        }
+        val nightExpense = txs.filter { it.status == "CONFIRMED" && it.type == "EXPENSE" && NightLedgerInsights.isNightTransaction(it.timestamp, zone) }
+            .sumOf { it.amount }
+        val flavor = BloodFlavorEngine.compute(
+            eveningWorkNotifs = eveningWork,
+            lateNightMinutes = phone.lateNightMinutes,
+            screenMinutes = phone.screenMinutes,
+            nightExpenseYuan = nightExpense,
+            todoDoneCount = todos.count { it.status == "DONE" },
+            todoTotalCount = todos.count { it.status != "IGNORED" },
+        )
+        val nightNo = NightCounter.nightNumber(today, resolveNightAnchor(prefs, dao, zone))
+        val quietMode = BloodFlavorEngine.shouldUseQuietRooftopMode(nowTime.hour, flavor, phone.lateNightMinutes)
+        buildString {
+            append("【此刻情境】${NightCounter.formatEpisode(nightNo)} · 当前时段：${phase.titleHint} · 今日血味：${flavor.label}")
+            if (phase == NightPhase.DAY_SLEEP) {
+                append("。现在是白天拉帘补觉时段，可带一点刚醒的懒散，但正事照常帮忙。")
+            }
+            if (quietMode) {
+                append("。对方此刻深夜且较疲惫，请收起吵闹嘴炮，用天台并排坐着般的安静坦诚口吻陪聊，少说教、多松弛兜底。")
+            }
+        }
+    }.getOrDefault("")
 
     // ---------------------------------------------------------------------
     // Strong-JSON tools
@@ -295,7 +350,8 @@ object LlmReviewClient {
         }
         val app = context.applicationContext
         val prefs = AppPrefs(app)
-        val systemPrompt = liveSystemPrompt(app, prefs, NazunaPrompts.Mode.CHAT, CHAT_CONTRACT)
+        val moodHint = buildChatRuntimeMoodHint(app, prefs)
+        val systemPrompt = liveSystemPrompt(app, prefs, NazunaPrompts.Mode.CHAT, CHAT_CONTRACT, moodHint)
         val userBlock = buildString {
             val table = attachedTableMd?.trim().orEmpty()
             if (table.isNotEmpty()) {
@@ -312,15 +368,20 @@ object LlmReviewClient {
             userText = userBlock,
             imageDataUrl = attachedImageBase64?.takeIf { it.isNotBlank() }?.let(::normalizeImageDataUrl),
             history = history,
-            temperature = 0.92,
+            temperature = 0.78,
             maxTokens = 1_600,
             usageSource = ApiUsageSource.CHAT,
         )
-        ChatReply(content = output.content, reasoningContent = output.reasoningContent)
+        val parsedMood = ExpressionTagParser.parse(output.content, streaming = false)
+        ChatReply(
+            content = parsedMood.visibleText.ifBlank { output.content },
+            reasoningContent = output.reasoningContent,
+            mood = parsedMood.mood,
+        )
     }
 
     /**
-     * Streams an OpenAI-compatible SSE chat reply with live content & reasoning updates.
+     * Streams an OpenAI-compatible SSE chat reply with live content, mood & reasoning updates.
      * Falls back cleanly if the server returns a non-streaming JSON body.
      */
     suspend fun streamChatWithNazuna(
@@ -329,6 +390,7 @@ object LlmReviewClient {
         userText: String,
         attachedTableMd: String? = null,
         attachedImageBase64: String? = null,
+        onMood: (NazunaMood) -> Unit = {},
         onDelta: (content: String, reasoning: String) -> Unit,
     ): ChatReply = withContext(Dispatchers.IO) {
         if (userText.isBlank() && attachedImageBase64.isNullOrBlank() &&
@@ -343,7 +405,8 @@ object LlmReviewClient {
         val model = prefs.activeModelId.trim()
         if (model.isBlank()) throw AiException("模型池里没有选中的模型。")
 
-        val systemPrompt = liveSystemPrompt(app, prefs, NazunaPrompts.Mode.CHAT, CHAT_CONTRACT)
+        val moodHint = buildChatRuntimeMoodHint(app, prefs)
+        val systemPrompt = liveSystemPrompt(app, prefs, NazunaPrompts.Mode.CHAT, CHAT_CONTRACT, moodHint)
         val userBlock = buildString {
             val table = attachedTableMd?.trim().orEmpty()
             if (table.isNotEmpty()) {
@@ -361,7 +424,7 @@ object LlmReviewClient {
         )
         val payload = JSONObject().apply {
             put("model", model)
-            put("temperature", 0.92)
+            put("temperature", 0.78)
             put("max_tokens", effectiveMaxTokens(model, 1_600))
             put("stream", true)
             put("stream_options", JSONObject().put("include_usage", true))
@@ -424,12 +487,16 @@ object LlmReviewClient {
             if (!contentType.contains("text/event-stream")) {
                 val raw = body.string()
                 val parsed = parseNonStreamingOutput(app, raw, ApiUsageSource.CHAT)
-                onDelta(parsed.content, parsed.reasoningContent)
-                return@withContext ChatReply(parsed.content, parsed.reasoningContent)
+                val moodParsed = ExpressionTagParser.parse(parsed.content, streaming = false)
+                moodParsed.mood?.let(onMood)
+                val visible = moodParsed.visibleText.ifBlank { parsed.content }
+                onDelta(visible, parsed.reasoningContent)
+                return@withContext ChatReply(visible, parsed.reasoningContent, moodParsed.mood)
             }
 
             val rawContent = StringBuilder()
             val nativeReasoning = StringBuilder()
+            var detectedMood: NazunaMood? = null
             var promptTokens = 0L
             var completionTokens = 0L
             var finishReason = ""
@@ -468,11 +535,20 @@ object LlmReviewClient {
                     }
                     if (changed) {
                         val (clean, tagReason) = splitStreamingThink(rawContent.toString())
+                        val moodParsed = ExpressionTagParser.parse(clean, streaming = true)
+                        if (moodParsed.mood != null && detectedMood != moodParsed.mood) {
+                            detectedMood = moodParsed.mood
+                            onMood(moodParsed.mood)
+                        }
                         val combinedReason = listOf(nativeReasoning.toString().trim(), tagReason)
                             .filter { it.isNotBlank() }
                             .joinToString("\n\n")
                             .take(MAX_REASONING_CHARS)
-                        onDelta(clean, combinedReason)
+                        if (!moodParsed.holdingIncompleteTag) {
+                            onDelta(moodParsed.visibleText, combinedReason)
+                        } else if (combinedReason.isNotBlank()) {
+                            onDelta("", combinedReason)
+                        }
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -486,20 +562,24 @@ object LlmReviewClient {
             }
 
             val (cleanContent, tagReasoning) = splitThinkTags(rawContent.toString())
+            val finalMoodParsed = ExpressionTagParser.parse(cleanContent, streaming = false)
+            val finalMood = finalMoodParsed.mood ?: detectedMood
+            finalMood?.let(onMood)
+            val finalVisible = finalMoodParsed.visibleText.ifBlank { cleanContent }
             val reasoning = listOf(nativeReasoning.toString().trim(), tagReasoning)
                 .filter { it.isNotBlank() }
                 .joinToString("\n\n")
                 .take(MAX_REASONING_CHARS)
-            if (cleanContent.isBlank()) {
+            if (finalVisible.isBlank()) {
                 ApiUsageTracker(app).record(ApiUsageSource.CHAT, promptTokens, completionTokens, success = false)
                 throw AiException("大模型没有返回正文。")
             }
             ApiUsageTracker(app).record(ApiUsageSource.CHAT, promptTokens, completionTokens, success = true)
             recordUsageAndScheduleBalance(app, promptTokens, completionTokens)
             if (finishReason == "length") {
-                onDelta(cleanContent, reasoning)
+                onDelta(finalVisible, reasoning)
             }
-            ChatReply(content = cleanContent, reasoningContent = reasoning)
+            ChatReply(content = finalVisible, reasoningContent = reasoning, mood = finalMood)
         }
     }
 
@@ -786,6 +866,25 @@ object LlmReviewClient {
             val tomorrowWorkday = HolidayCalendar.isWorkday(prefs, tomorrow)
 
             val totalExpense = Ledger.yuan(Ledger.totals(transactions).expense)
+            val nightNumber = NightCounter.nightNumber(reviewDate, resolveNightAnchor(prefs, dao, zone))
+            val eveningWorkCount = captured.count {
+                val h = Instant.ofEpochMilli(it.timestamp).atZone(zone).hour
+                (h >= 19 || h < 5) && BloodFlavorEngine.isWorkNotification(it)
+            }
+            val nightExpense = transactions.filter {
+                it.status == "CONFIRMED" && it.type == "EXPENSE" && NightLedgerInsights.isNightTransaction(it.timestamp, zone)
+            }.sumOf { it.amount }
+            val bloodFlavor = BloodFlavorEngine.compute(
+                eveningWorkNotifs = eveningWorkCount,
+                lateNightMinutes = phone.lateNightMinutes,
+                screenMinutes = phone.screenMinutes,
+                nightExpenseYuan = nightExpense,
+                todoDoneCount = unfinishedTodos.count { it.status == "DONE" },
+                todoTotalCount = unfinishedTodos.count { it.status != "IGNORED" },
+            )
+            val nightBgms = dao.nightBgmsInRange(windowStart, windowEnd)
+                .distinctBy { "${it.trackTitle}|${it.artist}" }
+                .take(3)
 
             val userPrompt = buildDailyPrompt(
                 digest = digest,
@@ -804,6 +903,9 @@ object LlmReviewClient {
                 impression = prefs.userImpressionProfile,
                 totalExpense = totalExpense,
                 zone = zone,
+                nightNumber = nightNumber,
+                bloodFlavorLabel = bloodFlavor.label,
+                bgmSummary = nightBgms.joinToString(" / ") { it.trackTitle + if (it.artist.isNotBlank()) " - ${it.artist}" else "" },
             )
             val system = liveSystemPrompt(app, prefs, NazunaPrompts.Mode.REVIEW, DAILY_REVIEW_CONTRACT)
             val output = callChat(
@@ -816,7 +918,7 @@ object LlmReviewClient {
                 usageSource = usageSource,
             )
             val parsed = parseReviewResponse(
-                output.content, "[全天 ${reviewDate.format(reviewDayFormatter)}]", "全天进展与待办回顾",
+                output.content, "${NightCounter.formatEpisode(nightNumber)} ·", "全天进展与待办回顾",
             )
 
             val messages = captured.associateBy { it.id }
@@ -839,6 +941,9 @@ object LlmReviewClient {
                 coverageStart = windowStart, coverageEnd = windowEnd,
                 sources = reviewSources(notifications, transactions.take(MAX_TRANSACTION_LINES), unfinishedTodos),
                 title = parsed.title, userNote = parsed.userNote,
+                nightNumber = nightNumber,
+                nextPreview = parsed.nextPreview,
+                bloodFlavor = bloodFlavor.label,
             )
 
             try {
@@ -966,6 +1071,17 @@ object LlmReviewClient {
         dao.upsertDailyReview(mergedReview)
         prefs.userImpressionProfile = profile.take(400)
         prefs.lastBiweeklySettledPeriodStart = periodStart.toString()
+        obj.optJSONObject("profile_suggestion")?.let { sug ->
+            val content = cleanReviewBody(sug.optString("content", "")).trim()
+            if (content.length >= 6) {
+                val side = sug.optString("side", "USER").uppercase(Locale.ROOT)
+                    .takeIf { it == "USER" || it == "CHARACTER" } ?: "USER"
+                val category = sug.optString("category", "偏好").trim().ifBlank { "偏好" }.take(20)
+                val weight = sug.optInt("weight", 5).let { if (it in setOf(0, 5, 10)) it else 5 }
+                val reason = cleanReviewBody(sug.optString("reason", "")).trim().take(80)
+                prefs.pendingProfileSuggestionJson = ProfileSuggestion(side, category, content.take(200), weight, reason).toJsonString()
+            }
+        }
     }
 
     private suspend fun computeMonthlyStats(
@@ -1294,8 +1410,13 @@ object LlmReviewClient {
         impression: String,
         totalExpense: Double,
         zone: ZoneId,
+        nightNumber: Int = 1,
+        bloodFlavorLabel: String = "",
+        bgmSummary: String = "",
     ): String = buildString {
-        appendLine("复盘归属日 $reviewDate，复盘窗口：${formatDateTime(windowStart, zone)} 至 ${formatDateTime(windowEnd, zone)}（左闭右开）")
+        appendLine("复盘归属日 $reviewDate（${NightCounter.formatEpisode(nightNumber)}），复盘窗口：${formatDateTime(windowStart, zone)} 至 ${formatDateTime(windowEnd, zone)}（左闭右开）")
+        if (bloodFlavorLabel.isNotBlank()) appendLine("今夜血味（本地计算）：$bloodFlavorLabel")
+        if (bgmSummary.isNotBlank()) appendLine("今夜听过的歌：$bgmSummary")
         appendLine("复盘归属日的次日：$tomorrow，${if (tomorrowWorkday) "工作日" else "休息日"}。相对期限以原消息日期为准。")
         appendLine("【已有待办，用于查重】")
         existingTodos.sortedByDescending { it.date == reviewDate.toString() || it.date == tomorrow.toString() }
@@ -1403,6 +1524,7 @@ object LlmReviewClient {
         val title: String,
         val userNote: String,
         val payload: JSONObject,
+        val nextPreview: String = "",
     )
 
     private data class TodoDraft(
@@ -1491,11 +1613,16 @@ object LlmReviewClient {
             firstSection = summary.lineSequence().map { it.trim().replaceFirst(Regex("^【[^】]+】"), "").trim() }
                 .firstOrNull { it.isNotBlank() }.orEmpty()
         }
+        val rawPreview = (payload.opt("next_preview") as? String)
+            ?: (payload.optJSONObject("review")?.opt("next_preview") as? String)
+            ?: ""
+        val nextPreview = clipAtSentenceBoundary(cleanReviewBody(rawPreview), 42)
         return ParsedReview(
             summary = summary,
             title = cleanReviewBody(reply.titleWithPrefix(prefix, fallbackTitle)),
             userNote = cleanReviewBody(reply.noteOrFirstSentence(firstSection)),
             payload = payload,
+            nextPreview = nextPreview,
         )
     }
 
@@ -1901,6 +2028,7 @@ object LlmReviewClient {
         $REVIEW_FORMAT
         {
           $REVIEW_FIELDS,
+          "next_preview": "不超过35字的下集预告（从明日待办、未核销账单或次日节假日取材，具体直接，无则留空）",
           "work_todos": [
             {"title": "短、具体的工作事项", "priority": "HIGH|MEDIUM|LOW", "first_step_hint": "可执行第一步", "due_date": "", "relative_due": "", "source_date": "", "source_quote": ""}
           ],
@@ -1917,15 +2045,17 @@ object LlmReviewClient {
         只输出一个合法 JSON 对象，不要 Markdown 围栏：
         {
           "comparison_review": "220–480字的双周对比；第一句用 1 句简短角色称谓问候，随后按固定标题展开理性客观的书面对比分析，禁止任何内部来源编号：\n【双周范围】...\n【双周数据】...\n【双周事实】...\n【双周分析】...",
-          "impression_profile": "约400字的用户长期印象档案，保持客观简洁不带角色口吻，只写稳定特质、反复出现的模式和有效的提醒方式；不要写临时情绪，不要编造。"
+          "impression_profile": "约400字的用户长期印象档案，保持客观简洁不带角色口吻，只写稳定特质、反复出现的模式和有效的提醒方式；不要写临时情绪，不要编造。",
+          "profile_suggestion": {"side": "USER", "category": "作息|消费观|工作学习|偏好", "content": "若发现明确的新稳定习惯或偏好，给一条15–45字的可写入双档案建议；无明显新规律则整项填 null", "weight": 5, "reason": "一句话说明依据"}
         }
         只根据输入建立印象；必须引用两边的真实数字，指出变化和隐性因果。证据不足就用保守表述。
     """.trimIndent()
 
     private val CHAT_CONTRACT = """
-        用当前角色口吻自然回复用户，不要输出 JSON，不要客服腔。
+        用当前角色口吻自然回复用户，不要输出 JSON，不要客服腔，不要排比说教，不要加括弧动作描写。
+        回复最开头附一个情绪标签（仅限 〔平常〕/〔得意〕/〔嫌弃〕/〔破防〕/〔安静〕），正文不再出现标签。
         不要默认总结、复盘、分析或列待办。只有用户明确要求才讨论这些内容。
-        没有字数、段落、格式限制。历史里的旧总结格式不要自动延续。图片或工作表只有用户主动发来时才讨论。
+        像深夜随手发微信一样有呼吸感，长短随兴。历史里的旧总结格式不要自动延续。图片或工作表只有用户主动发来时才讨论。
     """.trimIndent()
 
     private val WINDOW_REVIEW_FORMAT = """

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -25,17 +26,27 @@ import com.nazuna.nightbook.data.NightbookDatabase
 import com.nazuna.nightbook.data.TodoEntity
 import com.nazuna.nightbook.ui.DangerCrimson
 import com.nazuna.nightbook.ui.NazunaViolet
+import com.nazuna.nightbook.ui.NeonRose
+import com.nazuna.nightbook.ui.SurfaceElevated
+import com.nazuna.nightbook.ui.TextPrimary
+import com.nazuna.nightbook.ui.TextSecondary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
 @Composable
-internal fun TodoRowActions(todo: TodoEntity, onNotify: (String) -> Unit, showDate: Boolean = true) {
+internal fun TodoRowActions(
+    todo: TodoEntity,
+    onNotify: (String) -> Unit,
+    showDate: Boolean = true,
+    onPromptBreakdown: ((TodoEntity) -> Unit)? = null,
+) {
     val context = LocalContext.current
     val dao = remember(context) { NightbookDatabase.get(context.applicationContext).dao() }
     val scope = rememberCoroutineScope()
     var choosingDate by rememberSaveable(todo.id) { mutableStateOf(false) }
     var confirmingDelete by rememberSaveable(todo.id) { mutableStateOf(false) }
+    var procrastinatedTodo by remember { mutableStateOf<TodoEntity?>(null) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (showDate) {
             TextButton(
@@ -53,10 +64,21 @@ internal fun TodoRowActions(todo: TodoEntity, onNotify: (String) -> Unit, showDa
     if (choosingDate) {
         NightDatePicker(todoDateOr(todo.date, LocalDate.now()), onDismiss = { choosingDate = false }) { picked ->
             choosingDate = false
-            if (picked.toString() != todo.date) scope.launch {
+            val targetDate = picked.toString()
+            if (targetDate != todo.date) scope.launch {
                 try {
-                    val changed = dao.rescheduleTodo(todo.id, picked.toString())
-                    onNotify(if (changed == 1) "待办已改期到 $picked" else "这条待办已删除。")
+                    val changed = dao.rescheduleTodo(todo.id, targetDate)
+                    if (changed == 1) {
+                        val deferredLater = todo.date.isNotBlank() && targetDate > todo.date
+                        val newCount = if (deferredLater) todo.deferCount + 1 else todo.deferCount
+                        if (deferredLater && newCount >= 3 && onPromptBreakdown != null) {
+                            procrastinatedTodo = todo.copy(date = targetDate, deferCount = newCount)
+                        } else {
+                            onNotify("待办已改期到 $picked")
+                        }
+                    } else {
+                        onNotify("这条待办已删除。")
+                    }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -64,6 +86,32 @@ internal fun TodoRowActions(todo: TodoEntity, onNotify: (String) -> Unit, showDa
                 }
             }
         }
+    }
+    procrastinatedTodo?.let { stuck ->
+        AlertDialog(
+            onDismissRequest = { procrastinatedTodo = null },
+            containerColor = SurfaceElevated,
+            title = { Text("这事儿你往后挪了 ${stuck.deferCount} 次了", color = TextPrimary) },
+            text = {
+                Text(
+                    "「${stuck.title}」已经连续拖了 ${stuck.deferCount} 回。别装忙了——直接拆开看看卡在哪一步？",
+                    color = TextSecondary,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    procrastinatedTodo = null
+                    onNotify("行吧，已改期到 ${stuck.date}。")
+                }) { Text("先放着", color = TextSecondary) }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    procrastinatedTodo = null
+                    onPromptBreakdown?.invoke(stuck)
+                }) { Text("直接拆解", color = NeonRose) }
+            },
+        )
     }
     if (confirmingDelete) {
         DeleteConfirmationDialog(

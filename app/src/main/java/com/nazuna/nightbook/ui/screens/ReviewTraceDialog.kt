@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nazuna.nightbook.data.NightbookDao
 import com.nazuna.nightbook.data.DailyReviewEntity
+import com.nazuna.nightbook.data.NightBgmEntity
 import com.nazuna.nightbook.data.NotifLogEntity
 import com.nazuna.nightbook.data.NotificationParser
 import com.nazuna.nightbook.data.PhasedReviewEntity
@@ -40,15 +41,18 @@ import com.nazuna.nightbook.data.ReviewMode
 import com.nazuna.nightbook.data.TodoEntity
 import com.nazuna.nightbook.data.TransactionEntity
 import com.nazuna.nightbook.data.displayTitle
+import com.nazuna.nightbook.review.NightCounter
 import com.nazuna.nightbook.review.cleanReviewBody
 import com.nazuna.nightbook.ui.BeerGold
 import com.nazuna.nightbook.ui.DangerCrimson
 import com.nazuna.nightbook.ui.MintStatus
 import com.nazuna.nightbook.ui.NazunaViolet
+import com.nazuna.nightbook.ui.NeonRose
 import com.nazuna.nightbook.ui.NightBadge
 import com.nazuna.nightbook.ui.NightInk
 import com.nazuna.nightbook.ui.SurfaceElevated
 import com.nazuna.nightbook.ui.ThoughtDisclosure
+import com.nazuna.nightbook.ui.VendingCyan
 import com.nazuna.nightbook.ui.decodeTaskList
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -76,6 +80,9 @@ internal data class ReviewTrace(
     val userNote: String = "",
     val tableName: String? = null,
     val confirmedAt: Long? = null,
+    val nightNumber: Int? = null,
+    val nextPreview: String = "",
+    val bloodFlavor: String = "",
 ) {
     val displayTitle: String get() = title.ifBlank { label }
 }
@@ -88,6 +95,7 @@ internal fun DailyReviewEntity.toTrace(): ReviewTrace {
         metrics = "支出 ¥$expense · 亮屏 $screenMinutes 分钟 · 解锁 $unlockCount 次\n" +
             "首次亮屏 ${firstWakeTime.ifBlank { "—" }} · 凌晨亮屏 $lateNightMinutes 分钟",
         key = ReviewKey.Daily(date), title = title, userNote = userNote, confirmedAt = confirmedAt,
+        nightNumber = nightNumber, nextPreview = nextPreview, bloodFlavor = bloodFlavor,
     )
 }
 
@@ -139,6 +147,7 @@ internal fun ReviewTraceDialog(
     var showSources by remember(initial.key) { mutableStateOf(false) }
     var sourceLabels by remember(initial.key) { mutableStateOf<Map<String, String>>(emptyMap()) }
     var associatedCount by remember(initial.key, initial.start, initial.end) { mutableStateOf<Long?>(null) }
+    var nightBgms by remember(initial.key) { mutableStateOf<List<NightBgmEntity>>(emptyList()) }
     var confirmDialogOpen by remember(initial.key) { mutableStateOf(false) }
     var confirming by remember(initial.key) { mutableStateOf(false) }
     LaunchedEffect(row.key, row.start, row.end, row.confirmedAt) {
@@ -147,6 +156,20 @@ internal fun ReviewTraceDialog(
         associatedCount = if (s != null && e != null && e > s) {
             withContext(Dispatchers.IO) { runCatching { dao.countAllNotifLogsInRange(s, e) }.getOrDefault(0L) }
         } else 0L
+        nightBgms = withContext(Dispatchers.IO) {
+            runCatching {
+                when (val key = row.key) {
+                    is ReviewKey.Daily -> {
+                        if (s != null && e != null && e > s) {
+                            dao.nightBgmsInRange(s, e).ifEmpty { dao.nightBgmsForDate(key.date) }
+                        } else {
+                            dao.nightBgmsForDate(key.date)
+                        }
+                    }
+                    else -> emptyList()
+                }.distinctBy { "${it.trackTitle}|${it.artist}" }.take(5)
+            }.getOrDefault(emptyList())
+        }
     }
     fun openSource(kind: String, id: Long) {
         scope.launch {
@@ -244,11 +267,39 @@ internal fun ReviewTraceDialog(
                         }
                     }
                 }
+                if (row.nightNumber != null || row.bloodFlavor.isNotBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        row.nightNumber?.let { NightBadge(NightCounter.formatEpisode(it), accent = NazunaViolet) }
+                        if (row.bloodFlavor.isNotBlank()) {
+                            NightBadge("血味 · ${row.bloodFlavor}", accent = NeonRose)
+                        }
+                    }
+                }
                 row.tableName?.takeIf { it.isNotBlank() }?.let { Text("工作表 · $it", color = NightInk.muted) }
                 if (cleanedNote.isNotBlank()) Text(cleanedNote, color = NazunaViolet,
                     style = MaterialTheme.typography.bodyMedium)
                 row.metrics?.let { Text(it, color = NightInk.muted, style = MaterialTheme.typography.bodySmall) }
                 Text(cleanedSummary, style = MaterialTheme.typography.bodyMedium.copy(color = NightInk.text))
+                if (row.nextPreview.isNotBlank()) {
+                    Text(
+                        text = "下集预告 · ${cleanReviewBody(row.nextPreview)}",
+                        color = VendingCyan,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+                if (nightBgms.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("今夜的歌", color = VendingCyan, style = MaterialTheme.typography.titleSmall)
+                        nightBgms.forEach { bgm ->
+                            val at = timeOnly.format(Instant.ofEpochMilli(bgm.timestamp))
+                            val track = bgm.trackTitle + if (bgm.artist.isNotBlank()) " — ${bgm.artist}" else ""
+                            Text("♪ $at · $track（${bgm.appName}）", color = NightInk.muted, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
                 row.taskGroups.filter { it.second.isNotEmpty() }.forEach { (label, tasks) ->
                     Text(label, style = MaterialTheme.typography.titleSmall)
                     tasks.forEach { task ->

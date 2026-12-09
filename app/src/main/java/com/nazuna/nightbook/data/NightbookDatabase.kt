@@ -19,8 +19,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SummaryWindowEntity::class,
         ScreenshotEntity::class,
         DualProfileEntryEntity::class,
+        NightBgmEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = true,
 )
 abstract class NightbookDatabase : RoomDatabase() {
@@ -191,6 +192,30 @@ abstract class NightbookDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE todos ADD COLUMN deferCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE daily_reviews ADD COLUMN nightNumber INTEGER")
+                db.execSQL("ALTER TABLE daily_reviews ADD COLUMN nextPreview TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE daily_reviews ADD COLUMN bloodFlavor TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS night_bgm_logs (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        date TEXT NOT NULL,
+                        trackTitle TEXT NOT NULL,
+                        artist TEXT NOT NULL,
+                        appName TEXT NOT NULL,
+                        packageName TEXT NOT NULL,
+                        timestamp INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_night_bgm_logs_date ON night_bgm_logs(date)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_night_bgm_logs_timestamp ON night_bgm_logs(timestamp)")
+            }
+        }
+
         fun get(context: Context): NightbookDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -201,6 +226,7 @@ abstract class NightbookDatabase : RoomDatabase() {
                     .addMigrations(
                         MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
                         MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
+                        MIGRATION_9_10,
                     )
                     .build()
                     .also { instance = it }

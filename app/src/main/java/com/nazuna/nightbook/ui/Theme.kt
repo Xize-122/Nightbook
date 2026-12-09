@@ -46,6 +46,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.nazuna.nightbook.data.AppPrefs
 import com.nazuna.nightbook.data.ImageSlot
+import com.nazuna.nightbook.review.NightPhase
 
 // Call of the Night (よふかしのうた) Nocturnal Neon Palette
 internal val BgObsidian = Color(0xFF060812)
@@ -114,24 +115,36 @@ fun NightbookTheme(content: @Composable () -> Unit) {
  * and scattered anime starlight glints while keeping text contrast crisp.
  */
 @Composable
-internal fun MidnightSkyBackdrop(modifier: Modifier = Modifier) {
+internal fun MidnightSkyBackdrop(
+    modifier: Modifier = Modifier,
+    phase: NightPhase = NightPhase.NIGHT_PRIME,
+) {
+    val intensity = phase.neonIntensity
     Canvas(modifier = modifier.fillMaxSize()) {
-        // Deep nocturnal vertical vignette so content always pops over wallpaper
+        val topTint = when (phase) {
+            NightPhase.DAY_SLEEP -> Color(0xFF0A0D18).copy(alpha = 0.84f)
+            NightPhase.DUSK_WAKE -> Color(0xFF140C24).copy(alpha = 0.74f)
+            NightPhase.NIGHT_PRIME -> BgObsidian.copy(alpha = 0.72f)
+            NightPhase.DAWN_FADE -> Color(0xFF0E1428).copy(alpha = 0.78f)
+        }
+        val midTint = when (phase) {
+            NightPhase.DAY_SLEEP -> Color(0xFF101526).copy(alpha = 0.74f)
+            NightPhase.DUSK_WAKE -> Color(0xFF211338).copy(alpha = 0.58f)
+            NightPhase.NIGHT_PRIME -> BgNightDeep.copy(alpha = 0.56f)
+            NightPhase.DAWN_FADE -> Color(0xFF1A1F3C).copy(alpha = 0.64f)
+        }
         drawRect(
             brush = Brush.verticalGradient(
-                colors = listOf(
-                    BgObsidian.copy(alpha = 0.72f),
-                    BgNightDeep.copy(alpha = 0.56f),
-                    BgObsidian.copy(alpha = 0.86f),
-                ),
+                colors = listOf(topTint, midTint, BgObsidian.copy(alpha = 0.88f)),
             ),
         )
-        // Upper-right neon violet moonlight bloom
+        // Upper-right neon moonlight bloom scaled by circadian phase
+        val primaryGlow = if (phase == NightPhase.DUSK_WAKE) NeonRose else NazunaViolet
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    NazunaViolet.copy(alpha = 0.17f),
-                    NeonRose.copy(alpha = 0.06f),
+                    primaryGlow.copy(alpha = 0.17f * intensity),
+                    NeonRose.copy(alpha = 0.07f * intensity),
                     Color.Transparent,
                 ),
                 center = Offset(size.width * 0.86f, size.height * 0.10f),
@@ -144,7 +157,7 @@ internal fun MidnightSkyBackdrop(modifier: Modifier = Modifier) {
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    VendingCyan.copy(alpha = 0.11f),
+                    VendingCyan.copy(alpha = 0.11f * intensity),
                     Color.Transparent,
                 ),
                 center = Offset(size.width * 0.12f, size.height * 0.78f),
@@ -153,7 +166,7 @@ internal fun MidnightSkyBackdrop(modifier: Modifier = Modifier) {
             radius = size.width * 0.58f,
             center = Offset(size.width * 0.12f, size.height * 0.78f),
         )
-        // Delicate anime starlight points
+        // Delicate anime starlight points (muted during daytime sleep)
         val stars = listOf(
             Triple(0.11f, 0.08f, 2.2f),
             Triple(0.24f, 0.14f, 1.5f),
@@ -168,9 +181,9 @@ internal fun MidnightSkyBackdrop(modifier: Modifier = Modifier) {
         )
         stars.forEachIndexed { idx, (fx, fy, r) ->
             val tint = when (idx % 3) {
-                0 -> Color.White.copy(alpha = 0.42f)
-                1 -> NazunaViolet.copy(alpha = 0.48f)
-                else -> VendingCyan.copy(alpha = 0.40f)
+                0 -> Color.White.copy(alpha = 0.42f * intensity)
+                1 -> NazunaViolet.copy(alpha = 0.48f * intensity)
+                else -> VendingCyan.copy(alpha = 0.40f * intensity)
             }
             drawCircle(
                 color = tint,

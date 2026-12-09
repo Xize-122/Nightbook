@@ -12,8 +12,11 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
 import com.nazuna.nightbook.data.AppPrefs
+import com.nazuna.nightbook.data.NightBgmEntity
 import com.nazuna.nightbook.data.NotificationParser
 import com.nazuna.nightbook.review.AiMessageFilter
+import com.nazuna.nightbook.review.NightBgmParser
+import com.nazuna.nightbook.review.SleepRoomHelper
 import com.nazuna.nightbook.data.NotifLogEntity
 import com.nazuna.nightbook.data.NightbookDao
 import com.nazuna.nightbook.data.NightbookDatabase
@@ -29,6 +32,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.security.MessageDigest
+import java.time.Instant
+import java.time.ZoneId
 
 class NightNotificationListener : NotificationListenerService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -51,6 +56,7 @@ class NightNotificationListener : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         connected = true
+        activeInstance = this
         prefs.listenerConnectedAt = System.currentTimeMillis()
         runCatching {
             val counters = prefs.todayCounters()
@@ -60,11 +66,13 @@ class NightNotificationListener : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         connected = false
+        if (activeInstance === this) activeInstance = null
         runCatching { prefs.listenerDisconnectedAt = System.currentTimeMillis() }
         super.onListenerDisconnected()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        if (sbn != null && tryCaptureMusicBgm(sbn)) return
         val incoming = extract(sbn) ?: return
         serviceScope.launch {
             processMutex.withLock {
@@ -75,8 +83,52 @@ class NightNotificationListener : NotificationListenerService() {
 
     override fun onDestroy() {
         connected = false
+        if (activeInstance === this) activeInstance = null
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    /**
+     * Intercepts NetEase Cloud Music / Spotify media notifications locally before whitelist
+     * and ongoing-flag filters. Music metadata stays strictly in `night_bgm_logs` (0 AI tokens).
+     */
+    private fun tryCaptureMusicBgm(sbn: StatusBarNotification): Boolean {
+        val pkg = sbn.packageName.orEmpty()
+        if (!NightBgmParser.isMusicPackage(pkg)) return false
+        val extras = sbn.notification?.extras ?: return true
+        val rawTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+        val rawText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+        val rawSub = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString().orEmpty()
+        val parsed = NightBgmParser.parse(pkg, rawTitle, rawText, rawSub) ?: return true
+        val now = sbn.postTime.takeIf { it > 0L } ?: System.currentTimeMillis()
+        val dedupKey = "${parsed.packageName}|${parsed.trackTitle}|${parsed.artist}"
+        synchronized(bgmLock) {
+            if (dedupKey == lastBgmKey && now - lastBgmAt < BGM_DEDUP_MS) return true
+            lastBgmKey = dedupKey
+            lastBgmAt = now
+        }
+        serviceScope.launch {
+            runCatching {
+                val latest = dao.latestNightBgm()
+                if (latest != null && latest.trackTitle == parsed.trackTitle &&
+                    latest.artist == parsed.artist && now - latest.timestamp < BGM_DEDUP_MS
+                ) {
+                    return@runCatching
+                }
+                val date = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate().toString()
+                dao.insertNightBgm(
+                    NightBgmEntity(
+                        date = date,
+                        trackTitle = parsed.trackTitle,
+                        artist = parsed.artist,
+                        appName = parsed.appName,
+                        packageName = parsed.packageName,
+                        timestamp = now,
+                    ),
+                )
+            }.onFailure { Log.w(TAG, "Unable to store local BGM track", it) }
+        }
+        return true
     }
 
     private fun extract(sbn: StatusBarNotification?): Incoming? {
@@ -167,6 +219,20 @@ class NightNotificationListener : NotificationListenerService() {
                     content = analysis.redactedContent, timestamp = incoming.postedAt, sourceKey = source),
                 transaction,
             )
+            if (prefs.sleepRoomActive && SleepRoomHelper.shouldSnoozeDuringSleep(
+                    incoming.packageName, incoming.title, incoming.body,
+                )
+            ) {
+                val duration = SleepRoomHelper.snoozeDurationUntilWake(
+                    System.currentTimeMillis(),
+                    prefs.sleepWakeHour,
+                    prefs.sleepWakeMinute,
+                )
+                runCatching {
+                    snoozeNotification(incoming.key, duration)
+                    prefs.sleepSnoozedCount += 1
+                }.onFailure { Log.w(TAG, "Unable to snooze notification in Sleep Room", it) }
+            }
             if (!captured) return
             val counters = prefs.recordWatchedNotification()
             if (transaction == null) {
@@ -254,7 +320,45 @@ class NightNotificationListener : NotificationListenerService() {
         @Volatile
         private var connected = false
 
+        @Volatile
+        private var activeInstance: NightNotificationListener? = null
+
+        private val bgmLock = Any()
+        private var lastBgmKey: String = ""
+        private var lastBgmAt: Long = 0L
+        private const val BGM_DEDUP_MS = 15 * 60 * 1000L
+
         fun isConnected(): Boolean = connected
+
+        /** Gently snoozes already-standing work notifications when entering Sleep Room. */
+        fun snoozeStandingWorkNotifications(context: Context): Int {
+            val listener = activeInstance ?: return 0
+            val prefs = AppPrefs(context.applicationContext)
+            val duration = SleepRoomHelper.snoozeDurationUntilWake(
+                System.currentTimeMillis(),
+                prefs.sleepWakeHour,
+                prefs.sleepWakeMinute,
+            )
+            return runCatching {
+                val active = listener.activeNotifications ?: return@runCatching 0
+                var count = 0
+                for (sbn in active) {
+                    val pkg = sbn.packageName.orEmpty()
+                    if (pkg.isBlank() || pkg == context.packageName) continue
+                    val extras = sbn.notification?.extras
+                    val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+                    val text = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+                    if (SleepRoomHelper.shouldSnoozeDuringSleep(pkg, title, text)) {
+                        runCatching {
+                            listener.snoozeNotification(sbn.key, duration)
+                            count++
+                        }
+                    }
+                }
+                if (count > 0) prefs.sleepSnoozedCount += count
+                count
+            }.getOrDefault(0)
+        }
 
         /** Re-arms the system listener after an APK update or a dropped binder. */
         fun ensureConnected(context: Context) {

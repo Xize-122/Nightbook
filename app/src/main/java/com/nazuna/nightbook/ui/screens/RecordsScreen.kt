@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nazuna.nightbook.R
+import com.nazuna.nightbook.data.AppPrefs
 import com.nazuna.nightbook.data.MonthlyStatsEntity
 import com.nazuna.nightbook.data.NightbookDatabase
 import com.nazuna.nightbook.data.Ledger
@@ -56,6 +57,9 @@ import com.nazuna.nightbook.data.TodoEntity
 import com.nazuna.nightbook.ui.rememberLocalClock
 import com.nazuna.nightbook.data.TransactionEntity
 import com.nazuna.nightbook.data.displayTitle
+import com.nazuna.nightbook.review.EmotionalSpendingInsight
+import com.nazuna.nightbook.review.NightLedgerInsights
+import com.nazuna.nightbook.review.OverdueReceivableSummary
 import com.nazuna.nightbook.ui.BeerGold
 import com.nazuna.nightbook.ui.MintStatus
 import com.nazuna.nightbook.ui.NazunaViolet
@@ -86,11 +90,28 @@ internal fun RecordsScreen(
     onOpenScreenshot: (android.net.Uri) -> Unit = {},
 ) {
     val context = LocalContext.current
+    val prefs = remember(context) { AppPrefs(context.applicationContext) }
     val dao = remember(context) { NightbookDatabase.get(context.applicationContext).dao() }
     val scope = rememberCoroutineScope()
     val clock = rememberLocalClock()
     val zone = clock.zone
     val today = clock.toLocalDate()
+    var beerUnitMode by remember { mutableStateOf(prefs.beerUnitMode) }
+    val beerPrice = prefs.beerCanPriceYuan
+    var emotionalInsight by remember { mutableStateOf<EmotionalSpendingInsight?>(null) }
+    var overdueSummary by remember { mutableStateOf<OverdueReceivableSummary?>(null) }
+    LaunchedEffect(dao, today, beerPrice) {
+        val nowMillis = System.currentTimeMillis()
+        val since28d = today.minusDays(28).atStartOfDay(zone).toInstant().toEpochMilli()
+        val since90d = today.minusDays(90).atStartOfDay(zone).toInstant().toEpochMilli()
+        withContext(Dispatchers.IO) {
+            val recentNotifs = dao.notifLogsSince(since28d)
+            val recentTxs = dao.confirmedTransactionsSince(since28d)
+            val olderTxs = dao.confirmedTransactionsSince(since90d)
+            emotionalInsight = NightLedgerInsights.detectEmotionalSpending(recentNotifs, recentTxs, zone)
+            overdueSummary = NightLedgerInsights.overdueReceivables(olderTxs, nowMillis, beerPrice)
+        }
+    }
 
     var selectedTab by rememberSaveable { mutableIntStateOf(RECORD_TAB_BILLS) }
     val listState = rememberLazyListState()
@@ -218,10 +239,27 @@ internal fun RecordsScreen(
                     MonthOverview(
                         month = month,
                         transactions = transactions,
+                        zone = zone,
+                        beerUnitMode = beerUnitMode,
+                        beerCanPrice = beerPrice,
+                        onToggleBeerUnit = {
+                            beerUnitMode = !beerUnitMode
+                            prefs.beerUnitMode = beerUnitMode
+                        },
+                        overdue = overdueSummary,
                         canGoNext = month < currentMonth,
                         onPrevious = { monthOffset-- },
                         onNext = { if (month < currentMonth) monthOffset++ },
                     )
+                }
+                emotionalInsight?.let { insight ->
+                    item(key = "records-emotional-insight") {
+                        NightCard(Modifier.fillMaxWidth(), accentStrip = NeonRose) {
+                            NightSectionHeader("跨周消费察觉", kicker = "NIGHT INSIGHT", accent = NeonRose)
+                            Spacer(Modifier.height(6.dp))
+                            Text(insight.headline, color = NightInk.text, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                 }
                 item(key = "records-month-stats") {
                     MonthlyStatsCard(
@@ -274,6 +312,9 @@ internal fun RecordsScreen(
                         items(rows, key = { "record-${it.id}" }) { transaction ->
                             BillRow(
                                 transaction = transaction,
+                                zone = zone,
+                                beerUnitMode = beerUnitMode,
+                                beerCanPrice = beerPrice,
                                 onClick = { editingBill = transaction },
                             )
                         }
@@ -461,6 +502,11 @@ private fun MonthlyStatsCard(
 private fun MonthOverview(
     month: YearMonth,
     transactions: List<TransactionEntity>,
+    zone: ZoneId,
+    beerUnitMode: Boolean,
+    beerCanPrice: Double,
+    onToggleBeerUnit: () -> Unit,
+    overdue: OverdueReceivableSummary?,
     canGoNext: Boolean,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
@@ -472,6 +518,13 @@ private fun MonthOverview(
     val unrecovered = Ledger.yuan((totals.receivable - totals.recovered).coerceAtLeast(0L))
     val recovered = Ledger.yuan(totals.recovered)
     val income = Ledger.yuan(totals.income)
+    val nightBills = confirmed.filter { it.type == "EXPENSE" && NightLedgerInsights.isNightTransaction(it.timestamp, zone) }
+    val nightSpend = nightBills.sumOf { it.amount }
+    fun fmt(yuan: Double): String = if (beerUnitMode) {
+        "≈ " + NightLedgerInsights.formatBeerCans(yuan, beerCanPrice)
+    } else {
+        "¥" + money(yuan)
+    }
     val portraitRes = if (totals.expense > 0L) R.drawable.nazuna_face_smug else R.drawable.nazuna_face_blush
     NightCard(accentStrip = BeerGold) {
         Row(
@@ -508,13 +561,20 @@ private fun MonthOverview(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.records_month_expense),
+                        color = NightInk.muted,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    NightBadge(
+                        label = if (beerUnitMode) "🍺 罐数 · 切回¥" else "¥ 金额 · 换算罐",
+                        accent = BeerGold,
+                        modifier = Modifier.clickable(onClick = onToggleBeerUnit),
+                    )
+                }
                 Text(
-                    text = stringResource(R.string.records_month_expense),
-                    color = NightInk.muted,
-                    style = MaterialTheme.typography.labelSmall,
-                )
-                Text(
-                    text = "¥" + money(expense),
+                    text = fmt(expense),
                     color = NeonRose,
                     style = MaterialTheme.typography.headlineMedium.copy(
                         fontWeight = FontWeight.Bold,
@@ -573,14 +633,14 @@ private fun MonthOverview(
         }
         Spacer(Modifier.height(10.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ReviewMetric(label = "个人净承担", value = "¥${money(personal)}", modifier = Modifier.weight(1f))
-            ReviewMetric(label = "待收垫付", value = "¥${money(unrecovered)}", modifier = Modifier.weight(1f))
-            ReviewMetric(label = "已核销回款", value = "¥${money(recovered)}", modifier = Modifier.weight(1f))
+            ReviewMetric(label = "个人净承担", value = fmt(personal), modifier = Modifier.weight(1f))
+            ReviewMetric(label = "待收垫付", value = fmt(unrecovered), modifier = Modifier.weight(1f))
+            ReviewMetric(label = "已核销回款", value = fmt(recovered), modifier = Modifier.weight(1f))
         }
         Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = stringResource(R.string.records_month_income) + "  ¥" + money(income),
+                text = stringResource(R.string.records_month_income) + "  " + fmt(income),
                 color = NightInk.healthy,
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -590,15 +650,42 @@ private fun MonthOverview(
                 style = MaterialTheme.typography.bodySmall,
             )
         }
+        if (nightBills.isNotEmpty() || overdue != null) {
+            Spacer(Modifier.height(6.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (nightBills.isNotEmpty()) {
+                    Text(
+                        text = "☽ 夜行账（22:00–05:00）：${nightBills.size} 笔 · ${fmt(nightSpend)}",
+                        color = NazunaViolet,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+                if (overdue != null) {
+                    Text(
+                        text = "待收提醒：${overdue.count} 笔垫付已超 ${overdue.maxDays} 天未回款（¥${money(overdue.yuan)} / 约 ${NightLedgerInsights.formatBeerCans(overdue.yuan, beerCanPrice)}）",
+                        color = BeerGold,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun BillRow(transaction: TransactionEntity, onClick: () -> Unit) {
+private fun BillRow(
+    transaction: TransactionEntity,
+    zone: ZoneId,
+    beerUnitMode: Boolean,
+    beerCanPrice: Double,
+    onClick: () -> Unit,
+) {
     val income = transaction.type == "INCOME"
+    val isNight = !income && NightLedgerInsights.isNightTransaction(transaction.timestamp, zone)
     val accent = when {
         transaction.settlesId != null -> VendingCyan
         income -> MintStatus
+        isNight -> NazunaViolet
         else -> BeerGold
     }
     val purposeTag = when {
@@ -634,6 +721,9 @@ private fun BillRow(transaction: TransactionEntity, onClick: () -> Unit) {
                     if (purposeTag != null) {
                         NightBadge(label = purposeTag, accent = VendingCyan)
                     }
+                    if (isNight) {
+                        NightBadge(label = "夜行账", accent = NazunaViolet)
+                    }
                 }
                 Spacer(Modifier.height(3.dp))
                 Text(
@@ -650,7 +740,11 @@ private fun BillRow(transaction: TransactionEntity, onClick: () -> Unit) {
             }
             Spacer(Modifier.width(8.dp))
             Text(
-                text = (if (income) "+" else "-") + "¥" + money(transaction.amount),
+                text = if (beerUnitMode) {
+                    (if (income) "+" else "-") + NightLedgerInsights.formatBeerCans(transaction.amount, beerCanPrice)
+                } else {
+                    (if (income) "+" else "-") + "¥" + money(transaction.amount)
+                },
                 color = accent,
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontWeight = FontWeight.Bold,

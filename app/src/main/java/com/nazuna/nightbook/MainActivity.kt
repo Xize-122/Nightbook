@@ -23,6 +23,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.border
@@ -91,12 +92,16 @@ import com.nazuna.nightbook.data.ImageSlot
 import com.nazuna.nightbook.data.ImageUtils
 import com.nazuna.nightbook.data.TableFileParser
 import com.nazuna.nightbook.review.LlmReviewClient
+import com.nazuna.nightbook.review.NightPhase
 import com.nazuna.nightbook.review.RecognizedBill
 import com.nazuna.nightbook.review.ReviewRunResult
 import com.nazuna.nightbook.review.ReviewScheduler
+import com.nazuna.nightbook.review.SleepRoomHelper
 import com.nazuna.nightbook.review.SummaryScheduler
 import com.nazuna.nightbook.service.NightNotificationListener
 import com.nazuna.nightbook.service.NightWatchService
+import com.nazuna.nightbook.ui.SleepRoomOverlay
+import com.nazuna.nightbook.widget.NightbookWidgetProvider
 import com.nazuna.nightbook.ui.BeerGold
 import com.nazuna.nightbook.ui.BgObsidian
 import com.nazuna.nightbook.ui.BorderHairline
@@ -160,6 +165,7 @@ class MainActivity : ComponentActivity() {
     private var tableChoiceMd by mutableStateOf<String?>(null)
     private var tableChoiceName by mutableStateOf<String?>(null)
     private var tableParsing by mutableStateOf(false)
+    private var sleepRoomOpen by mutableStateOf(false)
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -468,6 +474,20 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         permissionRefreshTick++
         SummaryScheduler.scheduleNext(applicationContext)
+        NightbookWidgetProvider.requestUpdate(applicationContext)
+        val prefs = AppPrefs(applicationContext)
+        if (prefs.sleepRoomActive) {
+            val now = System.currentTimeMillis()
+            val elapsedMin = (now - prefs.sleepRoomStartedAt) / 60_000L
+            val hour = java.time.LocalTime.now().hour
+            if (elapsedMin >= 20L && hour in 5..13) {
+                val snoozed = prefs.sleepSnoozedCount
+                val mins = prefs.exitSleepRoom(now)
+                sleepRoomOpen = false
+                NightbookWidgetProvider.requestUpdate(applicationContext)
+                if (mins >= 20) showNotice(SleepRoomHelper.formatSleepFeedback(mins, snoozed))
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -526,18 +546,21 @@ class MainActivity : ComponentActivity() {
             if (neonNotice?.id == current.id) neonNotice = null
         }
 
+        val clock = rememberLocalClock()
+        val nightPhase = remember(clock) { NightPhase.forHourMinute(clock.hour, clock.minute) }
+
         Box(Modifier.fillMaxSize().background(BgObsidian)) {
             NightbookSlotImage(
                 slot = ImageSlot.BACKGROUND,
                 prefs = prefs,
                 contentDescription = null,
-                modifier = Modifier.matchParentSize().alpha(0.30f),
+                modifier = Modifier.matchParentSize().alpha(nightPhase.backdropAlpha),
                 contentScale = ContentScale.Crop,
                 revision = imageRevision,
             )
-            MidnightSkyBackdrop(Modifier.matchParentSize())
+            MidnightSkyBackdrop(Modifier.matchParentSize(), phase = nightPhase)
             Column(Modifier.fillMaxSize()) {
-                PageTitle(selected)
+                PageTitle(selected, nightPhase, sleepBarrierActive = prefs.sleepRoomActive, onOpenSleepRoom = { openSleepRoom() })
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     if (chatVisited || chatVisible) {
                         val attachment = chatAttachment
@@ -570,6 +593,7 @@ class MainActivity : ComponentActivity() {
                                 onOpenPhaseReview = { phaseReview = PhaseReviewInput() },
                                 onRunDailyReview = { runManualReview(null) },
                                 onOpenReviewHistory = ::openReviewHistory,
+                                onOpenSleepRoom = { openSleepRoom() },
                             )
                             MainTab.BILLS -> RecordsScreen(
                                 onNotify = ::showNotice,
@@ -600,7 +624,7 @@ class MainActivity : ComponentActivity() {
                 }
                 BottomNav(selected = selected, onSelect = ::selectTab)
             }
-            val hidesPlusMenu = chatVisible || phaseReview != null || quickExpenseRequested ||
+            val hidesPlusMenu = chatVisible || sleepRoomOpen || phaseReview != null || quickExpenseRequested ||
                 billImageUri != null || recognizingImage || newTodoOpen || imageChoiceUri != null ||
                 tableChoiceMd != null || tableParsing
             ExpandableActionMenu(
@@ -617,6 +641,13 @@ class MainActivity : ComponentActivity() {
                 onQuickBill = { openQuickBill() },
                 onNewTodo = { newTodoOpen = true },
             )
+            if (sleepRoomOpen) {
+                SleepRoomOverlay(
+                    prefs = prefs,
+                    onMinimize = { sleepRoomOpen = false },
+                    onExitSleep = ::exitSleepRoom,
+                )
+            }
             TopNotice(
                 notice = notice,
                 modifier = Modifier.align(Alignment.TopCenter)
@@ -626,9 +657,12 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun PageTitle(tab: MainTab) {
-        val clock = rememberLocalClock()
-        val hour = clock.hour
+    private fun PageTitle(
+        tab: MainTab,
+        phase: NightPhase,
+        sleepBarrierActive: Boolean,
+        onOpenSleepRoom: () -> Unit,
+    ) {
         val accent = when (tab) {
             MainTab.BILLS -> BeerGold
             MainTab.CHAT -> NeonRose
@@ -642,12 +676,7 @@ class MainActivity : ComponentActivity() {
             MainTab.CHAT -> "ROOFTOP TALK · 屋顶对谈"
             MainTab.SETTINGS -> "NIGHT COVENANT · 契约设定"
         }
-        val nightLabel = when (hour) {
-            in 0..4 -> "☽ 深夜徘徊"
-            in 5..10 -> "✦ 晨光将至"
-            in 11..17 -> "◇ 白昼潜行"
-            else -> "☽ 霓虹已亮"
-        }
+        val nightLabel = if (sleepBarrierActive) "☽ 陪睡屋结界中" else phase.badge
         Column(
             Modifier
                 .fillMaxWidth()
@@ -689,6 +718,12 @@ class MainActivity : ComponentActivity() {
                 }
                 if (tab == MainTab.CHAT) {
                     NightBadge("双档案实时生效", accent = NeonRose)
+                } else if (sleepBarrierActive) {
+                    NightBadge(
+                        nightLabel,
+                        modifier = Modifier.clickable(onClick = onOpenSleepRoom),
+                        accent = NazunaViolet,
+                    )
                 } else {
                     NightBadge(nightLabel, accent = accent)
                 }
@@ -997,7 +1032,13 @@ class MainActivity : ComponentActivity() {
 
             ACTION_CHAT -> {
                 quickExpenseRequested = false
+                sleepRoomOpen = false
                 openChat()
+            }
+
+            ACTION_SLEEP_ROOM -> {
+                quickExpenseRequested = false
+                openSleepRoom()
             }
 
             ACTION_RECOGNIZE_SCREENSHOT -> {
@@ -1120,6 +1161,36 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun openSleepRoom() {
+        val prefs = AppPrefs(applicationContext)
+        val newlyEntered = !prefs.sleepRoomActive
+        if (newlyEntered) prefs.enterSleepRoom()
+        sleepRoomOpen = true
+        lifecycleScope.launch(Dispatchers.IO) {
+            val snoozed = if (newlyEntered) {
+                NightNotificationListener.snoozeStandingWorkNotifications(applicationContext)
+            } else 0
+            NightbookWidgetProvider.requestUpdate(applicationContext)
+            if (snoozed > 0) {
+                withContext(Dispatchers.Main) {
+                    showNotice("陪睡屋已开启，顺手按住了 $snoozed 条工作通知。")
+                }
+            }
+        }
+    }
+
+    private fun exitSleepRoom() {
+        val prefs = AppPrefs(applicationContext)
+        val snoozed = prefs.sleepSnoozedCount
+        val mins = prefs.exitSleepRoom()
+        sleepRoomOpen = false
+        NightbookWidgetProvider.requestUpdate(applicationContext)
+        showNotice(
+            if (mins >= 20) SleepRoomHelper.formatSleepFeedback(mins, snoozed)
+            else "已退出陪睡屋，夜间结界已解除。",
+        )
+    }
+
     private fun startNightWatch() {
         try {
             NightWatchService.start(this)
@@ -1132,6 +1203,7 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_QUICK_EXPENSE = "com.nazuna.nightbook.extra.QUICK_EXPENSE"
         const val ACTION_STAGE_REVIEW = "com.nazuna.nightbook.action.STAGE_REVIEW"
         const val ACTION_CHAT = "com.nazuna.nightbook.action.CHAT"
+        const val ACTION_SLEEP_ROOM = "com.nazuna.nightbook.action.SLEEP_ROOM"
         const val ACTION_RECOGNIZE_SCREENSHOT =
             "com.nazuna.nightbook.action.RECOGNIZE_SCREENSHOT"
         const val EXTRA_SCREENSHOT_URI = "com.nazuna.nightbook.extra.SCREENSHOT_URI"

@@ -64,6 +64,7 @@ data class TodoEntity(
     val parentId: Long? = null,
     val transactionId: Long? = null,
     val similarityNote: String? = null,
+    @ColumnInfo(defaultValue = "0") val deferCount: Int = 0,
 )
 
 internal const val BIWEEKLY_REVIEW_SEPARATOR = "\n\n【双周复盘】\n"
@@ -89,6 +90,9 @@ data class DailyReviewEntity(
     @ColumnInfo(defaultValue = "''") val title: String = "",
     @ColumnInfo(defaultValue = "''") val userNote: String = "",
     val confirmedAt: Long? = null,
+    val nightNumber: Int? = null,
+    @ColumnInfo(defaultValue = "''") val nextPreview: String = "",
+    @ColumnInfo(defaultValue = "''") val bloodFlavor: String = "",
 )
 
 /** One persisted conversation turn in the future review/insight chat. */
@@ -172,6 +176,21 @@ data class DualProfileEntryEntity(
     @ColumnInfo(defaultValue = "0") val weight: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
+)
+
+/** Automatically captured local music playback anchor (never sent to AI screening). */
+@Entity(
+    tableName = "night_bgm_logs",
+    indices = [Index(value = ["date"]), Index(value = ["timestamp"])],
+)
+data class NightBgmEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val date: String,
+    val trackTitle: String,
+    val artist: String,
+    val appName: String,
+    val packageName: String,
+    val timestamp: Long,
 )
 
 /** Complete export payload. Empty lists mean "empty table", never "field missing". */

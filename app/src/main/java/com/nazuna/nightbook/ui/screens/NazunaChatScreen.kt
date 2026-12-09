@@ -73,10 +73,13 @@ import com.nazuna.nightbook.data.TableFileParser
 import com.nazuna.nightbook.data.TodoEntity
 import com.nazuna.nightbook.review.ChatTurn
 import com.nazuna.nightbook.review.LlmReviewClient
+import com.nazuna.nightbook.review.NazunaMood
+import com.nazuna.nightbook.review.NightPhase
 import com.nazuna.nightbook.ui.DangerCrimson
 import com.nazuna.nightbook.ui.ModelSelectorBar
 import com.nazuna.nightbook.ui.NazunaViolet
 import com.nazuna.nightbook.ui.NeonRose
+import com.nazuna.nightbook.ui.NightBadge
 import com.nazuna.nightbook.ui.NightInk
 import com.nazuna.nightbook.ui.NightCard
 import com.nazuna.nightbook.ui.NightSectionHeader
@@ -132,7 +135,10 @@ internal fun NazunaChatScreen(
     var failedTurn by remember { mutableStateOf<FailedChatTurn?>(null) }
     var streamingContent by remember { mutableStateOf("") }
     var streamingReasoning by remember { mutableStateOf("") }
+    var liveMood by remember { mutableStateOf(NazunaMood.NORMAL) }
     var activeStreamJob by remember { mutableStateOf<Job?>(null) }
+    val clock = rememberLocalClock()
+    val nightPhase = remember(clock) { NightPhase.forHourMinute(clock.hour, clock.minute) }
     val isToday = selectedDate == today.toString()
 
     suspend fun loadMessages(date: String) {
@@ -237,6 +243,11 @@ internal fun NazunaChatScreen(
                     userText = displayText,
                     attachedTableMd = tableMd,
                     attachedImageBase64 = imageData,
+                    onMood = { mood ->
+                        scope.launch(Dispatchers.Main.immediate) {
+                            liveMood = mood
+                        }
+                    },
                     onDelta = { content, reasoning ->
                         scope.launch(Dispatchers.Main.immediate) {
                             streamingContent = content
@@ -244,6 +255,7 @@ internal fun NazunaChatScreen(
                         }
                     },
                 )
+                reply.mood?.let { liveMood = it }
                 sending = false
                 streamingContent = ""
                 streamingReasoning = ""
@@ -431,7 +443,12 @@ internal fun NazunaChatScreen(
             .imePadding(),
     ) {
         val persona = prefs.characterPersona
-        val headerPortrait = if (sending) R.drawable.nazuna_face_smug else R.drawable.avatar_nazuna
+        val headerPortrait = when {
+            liveMood == NazunaMood.BLUSH -> R.drawable.nazuna_face_blush
+            liveMood == NazunaMood.SMUG || liveMood == NazunaMood.DISDAIN -> R.drawable.nazuna_face_smug
+            sending -> R.drawable.nazuna_face_smug
+            else -> R.drawable.avatar_nazuna
+        }
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -445,21 +462,36 @@ internal fun NazunaChatScreen(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .border(1.5.dp, NeonRose.copy(alpha = 0.7f), CircleShape),
+                        .border(
+                            1.5.dp,
+                            if (liveMood == NazunaMood.BLUSH) NeonRose else NazunaViolet.copy(alpha = 0.75f),
+                            CircleShape,
+                        ),
                 )
                 NightSectionHeader(
                     title = persona.name,
-                    subtitle = if (isToday) (if (sending) "正在屋顶组织措辞…" else "天台在线 · 随时开聊")
-                    else stringResource(R.string.chat_history_subtitle, formatChatDate(selectedDate)),
+                    subtitle = if (isToday) {
+                        when {
+                            sending -> "正在屋顶组织措辞…"
+                            liveMood == NazunaMood.QUIET -> "天台安静陪着你"
+                            liveMood == NazunaMood.BLUSH -> "别盯着看，转移话题了啊"
+                            else -> nightPhase.chatSubtitle
+                        }
+                    } else stringResource(R.string.chat_history_subtitle, formatChatDate(selectedDate)),
                     accent = NeonRose,
                     modifier = Modifier.weight(1f),
                     trailing = {
-                        TextButton(onClick = {
-                            scope.launch {
-                                historyDates = withContext(Dispatchers.IO) { dao.chatDates() }
-                                historyOpen = true
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (isToday && liveMood != NazunaMood.NORMAL) {
+                                NightBadge(liveMood.label, accent = if (liveMood == NazunaMood.BLUSH) NeonRose else VendingCyan)
                             }
-                        }) { Text(stringResource(R.string.chat_history), color = VendingCyan) }
+                            TextButton(onClick = {
+                                scope.launch {
+                                    historyDates = withContext(Dispatchers.IO) { dao.chatDates() }
+                                    historyOpen = true
+                                }
+                            }) { Text(stringResource(R.string.chat_history), color = VendingCyan) }
+                        }
                     },
                 )
             }

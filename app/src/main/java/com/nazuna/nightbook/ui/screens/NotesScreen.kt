@@ -53,6 +53,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.nazuna.nightbook.data.AppPrefs
 import com.nazuna.nightbook.data.DailyReviewEntity
 import com.nazuna.nightbook.data.NightbookDao
 import com.nazuna.nightbook.data.NightbookDatabase
@@ -60,10 +61,13 @@ import com.nazuna.nightbook.data.ReviewMode
 import com.nazuna.nightbook.data.TableFileParser
 import com.nazuna.nightbook.data.TodoEntity
 import com.nazuna.nightbook.data.TransactionEntity
+import com.nazuna.nightbook.review.LlmReviewClient
+import com.nazuna.nightbook.review.NightCounter
 import com.nazuna.nightbook.ui.BeerGold
 import com.nazuna.nightbook.ui.MintStatus
 import com.nazuna.nightbook.ui.NazunaViolet
 import com.nazuna.nightbook.ui.NeonRose
+import com.nazuna.nightbook.ui.NeonSkylineCard
 import com.nazuna.nightbook.review.cleanReviewBody
 import com.nazuna.nightbook.ui.NightBadge
 import com.nazuna.nightbook.ui.NightCard
@@ -72,6 +76,7 @@ import com.nazuna.nightbook.ui.NightTabs
 import com.nazuna.nightbook.ui.SurfaceElevated
 import com.nazuna.nightbook.ui.TextPrimary
 import com.nazuna.nightbook.ui.TextSecondary
+import com.nazuna.nightbook.ui.VendingCyan
 import com.nazuna.nightbook.ui.rememberLocalClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -145,8 +150,16 @@ private fun ReviewHistory(
     onNotify: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    val prefs = remember(context) { AppPrefs(context.applicationContext) }
     val scope = rememberCoroutineScope()
-    val zone = rememberLocalClock().zone
+    val clock = rememberLocalClock()
+    val zone = clock.zone
+    val today = clock.toLocalDate()
+    val recent30Daily by remember(dao) { dao.observeRecentDailyReviews(30) }.collectAsState(initial = emptyList())
+    var nightAnchor by remember { mutableStateOf<LocalDate?>(null) }
+    LaunchedEffect(dao, prefs.covenantStartDate) {
+        nightAnchor = withContext(Dispatchers.IO) { LlmReviewClient.resolveNightAnchor(prefs, dao, zone) }
+    }
     var query by rememberSaveable { mutableStateOf("") }
     var selectedMode by rememberSaveable { mutableIntStateOf(0) }
     val mode = historyModes[selectedMode]
@@ -211,6 +224,14 @@ private fun ReviewHistory(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        item(key = "review-skyline", span = { GridItemSpan(maxLineSpan) }) {
+            NeonSkylineCard(
+                reviews = recent30Daily,
+                today = today,
+                anchorDate = nightAnchor,
+                onOpenReview = { viewing = it.toTrace() },
+            )
+        }
         item(key = "review-actions", span = { GridItemSpan(maxLineSpan) }) {
             NightCard(Modifier.fillMaxWidth(), accentStrip = NazunaViolet) {
                 NightSectionHeader("生成复盘", kicker = "MIDNIGHT JOURNAL", accent = NazunaViolet)
@@ -314,7 +335,8 @@ private fun ReviewHistoryCard(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                NightBadge(entry.mode.label(), accent = entry.mode.accent())
+                val badgeText = entry.trace.nightNumber?.let { NightCounter.formatEpisode(it) } ?: entry.mode.label()
+                NightBadge(badgeText, accent = entry.mode.accent())
                 if (entry.trace.confirmedAt != null) {
                     NightBadge("已确认", accent = com.nazuna.nightbook.ui.MintStatus)
                 } else {
@@ -325,10 +347,19 @@ private fun ReviewHistoryCard(
                 fontWeight = FontWeight.SemiBold, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(Instant.ofEpochMilli(entry.time).atZone(zone).format(historyDateFormat), color = TextSecondary,
                 style = MaterialTheme.typography.labelSmall)
-            val subtitle = cleanReviewBody(entry.trace.userNote.ifBlank { entry.trace.tableName.orEmpty() })
+            if (entry.trace.bloodFlavor.isNotBlank()) {
+                Text("血味 · ${entry.trace.bloodFlavor}", color = NeonRose, style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            val subtitle = cleanReviewBody(entry.trace.nextPreview.ifBlank { entry.trace.userNote.ifBlank { entry.trace.tableName.orEmpty() } })
             if (subtitle.isNotBlank()) {
-                Text(subtitle, color = TextSecondary, style = MaterialTheme.typography.bodySmall,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    text = if (entry.trace.nextPreview.isNotBlank()) "预告 · $subtitle" else subtitle,
+                    color = if (entry.trace.nextPreview.isNotBlank()) VendingCyan else TextSecondary,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {

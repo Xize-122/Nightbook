@@ -83,8 +83,14 @@ import com.nazuna.nightbook.review.cleanReviewBody
 import com.nazuna.nightbook.ui.BillItemTitleField
 import com.nazuna.nightbook.ui.merchantItemTitleSuggestion
 import com.nazuna.nightbook.data.TransactionEntity
+import com.nazuna.nightbook.review.BloodFlavorEngine
+import com.nazuna.nightbook.review.LlmReviewClient
+import com.nazuna.nightbook.review.NightCounter
+import com.nazuna.nightbook.review.NightLedgerInsights
+import com.nazuna.nightbook.review.NightPhase
 import com.nazuna.nightbook.review.PhoneStats
 import com.nazuna.nightbook.review.PhoneStatsCollector
+import com.nazuna.nightbook.review.SleepRoomHelper
 import com.nazuna.nightbook.ui.BeerGold
 import com.nazuna.nightbook.ui.BgNightDeep
 import com.nazuna.nightbook.ui.BgObsidian
@@ -124,6 +130,7 @@ internal fun HomeScreen(
     onOpenPhaseReview: () -> Unit = {},
     onRunDailyReview: () -> Unit = {},
     onOpenReviewHistory: () -> Unit = {},
+    onOpenSleepRoom: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val prefs = remember(context) { AppPrefs(context.applicationContext) }
@@ -146,6 +153,14 @@ internal fun HomeScreen(
     val latestReview by remember(dao) {
         dao.observeLatestDailyReview()
     }.collectAsState(initial = null)
+    val todayBgms by remember(dao, today) {
+        dao.observeNightBgmsForDate(today.toString())
+    }.collectAsState(initial = emptyList())
+    var nightAnchor by remember { mutableStateOf<LocalDate?>(null) }
+    var todayBloodFlavor by remember { mutableStateOf("") }
+    LaunchedEffect(dao, today, prefs.covenantStartDate) {
+        nightAnchor = withContext(Dispatchers.IO) { LlmReviewClient.resolveNightAnchor(prefs, dao, zone) }
+    }
 
     var tomorrowSelected by rememberSaveable { mutableStateOf(false) }
     val selectedDate = today.plusDays(if (tomorrowSelected) 1L else 0L)
@@ -157,6 +172,30 @@ internal fun HomeScreen(
     LaunchedEffect(clock) {
         phoneStats = PhoneStatsCollector.collect(context)
     }
+    LaunchedEffect(today, recentTransactions, tasks, phoneStats) {
+        val dayStart = today.atStartOfDay(zone).toInstant().toEpochMilli()
+        val nowMillis = System.currentTimeMillis()
+        val eveningWork = withContext(Dispatchers.IO) {
+            dao.notifLogsInRange(dayStart, nowMillis).count {
+                val h = Instant.ofEpochMilli(it.timestamp).atZone(zone).hour
+                (h >= 19 || h < 5) && BloodFlavorEngine.isWorkNotification(it)
+            }
+        }
+        val nightExpense = recentTransactions.filter {
+            it.status == "CONFIRMED" && it.type == "EXPENSE" && NightLedgerInsights.isNightTransaction(it.timestamp, zone)
+        }.sumOf { it.amount }
+        val stats = phoneStats
+        todayBloodFlavor = BloodFlavorEngine.compute(
+            eveningWorkNotifs = eveningWork,
+            lateNightMinutes = stats?.lateNightMinutes ?: 0,
+            screenMinutes = stats?.todayScreenMinutes ?: 0,
+            nightExpenseYuan = nightExpense,
+            todoDoneCount = tasks.count { it.status == "DONE" },
+            todoTotalCount = tasks.count { it.status != "IGNORED" },
+        ).label
+    }
+    val currentNightNumber = remember(today, nightAnchor) { NightCounter.nightNumber(today, nightAnchor) }
+    val nightPhase = remember(clock) { NightPhase.forHourMinute(clock.hour, clock.minute) }
 
     val expense24h = Ledger.yuan(Ledger.totals(recentTransactions).expense)
     val bubbleText = latestReview?.let { cleanReviewBody(it.userNote.ifBlank { it.summary }) }
@@ -191,11 +230,39 @@ internal fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "home-title") {
-            Text(
-                text = today.format(DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.SIMPLIFIED_CHINESE)),
-                color = NightInk.muted,
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = today.format(DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.SIMPLIFIED_CHINESE)),
+                    color = NightInk.muted,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                NightBadge(NightCounter.formatEpisode(currentNightNumber), accent = NazunaViolet)
+            }
+            if (todayBloodFlavor.isNotBlank() || todayBgms.isNotEmpty() || prefs.lastSleepEndedDate == today.toString()) {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (todayBloodFlavor.isNotBlank()) {
+                        NightBadge("血味 · $todayBloodFlavor", accent = NeonRose)
+                    }
+                    todayBgms.firstOrNull()?.let { bgm ->
+                        val label = "♪ ${bgm.trackTitle}" + if (bgm.artist.isNotBlank()) " — ${bgm.artist}" else ""
+                        NightBadge(label.take(28), accent = VendingCyan)
+                    }
+                    if (prefs.lastSleepEndedDate == today.toString() && prefs.lastSleepDurationMinutes >= 20) {
+                        val h = prefs.lastSleepDurationMinutes / 60
+                        val m = prefs.lastSleepDurationMinutes % 60
+                        NightBadge("昨晚睡了 ${h}h${m}m", accent = BeerGold)
+                    }
+                }
+            }
         }
 
         if (!reviewFailureReason.isNullOrBlank()) {
@@ -211,8 +278,10 @@ internal fun HomeScreen(
         item(key = "home-hero") {
             CharacterHero(
                 prefs = prefs,
+                phase = nightPhase,
                 bubbleText = bubbleText,
                 onClick = onOpenChat,
+                onOpenSleepRoom = onOpenSleepRoom,
             )
         }
 
@@ -256,6 +325,17 @@ internal fun HomeScreen(
                         enabled = !manualReviewRunning,
                         modifier = Modifier.weight(1f),
                     ) { Text(if (manualReviewRunning) "复盘中…" else "全天复盘") }
+                }
+                val preview = latestReview?.nextPreview?.trim().orEmpty()
+                if (preview.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "下集预告 · $preview",
+                        color = VendingCyan,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
@@ -482,18 +562,14 @@ private fun ReviewFailureStrip(
 @Composable
 private fun CharacterHero(
     prefs: AppPrefs,
+    phase: NightPhase,
     bubbleText: String,
     onClick: () -> Unit,
+    onOpenSleepRoom: () -> Unit,
 ) {
     val shape = RoundedCornerShape(24.dp)
     val hasCustomAvatar = remember(prefs) { prefs.hasCustomImage(ImageSlot.AVATAR) }
-    val hour = LocalTime.now().hour
-    val moodLabel = when (hour) {
-        in 0..4 -> "☽ 深夜天台守夜中"
-        in 5..11 -> "✦ 刚睡醒的吸血鬼"
-        in 12..18 -> "◇ 躲在阴影里待机"
-        else -> "☽ 霓虹夜游时间"
-    }
+    val moodLabel = if (prefs.sleepRoomActive) "☽ 陪睡屋结界开启中" else phase.badge
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -641,12 +717,28 @@ private fun CharacterHero(
                     )
                 }
 
-                Text(
-                    text = "去天台聊两句 ›",
-                    color = NeonRose,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "去天台聊两句 ›",
+                        color = NeonRose,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "陪睡屋 ›",
+                        color = NazunaViolet,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onOpenSleepRoom)
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                }
             }
         }
     }
@@ -915,8 +1007,16 @@ internal fun TaskRow(
             DomainTag(label = domainLabel(todo.domain), color = accent)
             Spacer(Modifier.width(6.dp))
             PriorityTag(priority = todo.priority)
+            if (!done && todo.deferCount >= 3) {
+                Spacer(Modifier.width(6.dp))
+                NightBadge("推迟${todo.deferCount}次", accent = NeonRose)
+            }
             Spacer(Modifier.weight(1f))
-            TodoRowActions(todo, onNotify)
+            TodoRowActions(
+                todo = todo,
+                onNotify = onNotify,
+                onPromptBreakdown = if (!done && onBreakdown != null) { _ -> onBreakdown() } else null,
+            )
         }
     }
 }

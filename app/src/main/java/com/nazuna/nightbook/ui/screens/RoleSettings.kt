@@ -53,17 +53,21 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.nazuna.nightbook.AppIconManager
 import com.nazuna.nightbook.LauncherIcon
+import com.nazuna.nightbook.data.AppPrefs
 import com.nazuna.nightbook.data.CharacterPersona
 import com.nazuna.nightbook.data.DualProfileEntryEntity
 import com.nazuna.nightbook.data.NightbookDao
 import com.nazuna.nightbook.data.ProfileSide
 import com.nazuna.nightbook.review.DualProfileContextBuilder
+import com.nazuna.nightbook.review.ProfileSuggestion
 import com.nazuna.nightbook.ui.BeerGold
 import com.nazuna.nightbook.ui.BgObsidian
 import com.nazuna.nightbook.ui.BorderHairline
 import com.nazuna.nightbook.ui.DangerCrimson
+import com.nazuna.nightbook.ui.MintStatus
 import com.nazuna.nightbook.ui.NazunaViolet
 import com.nazuna.nightbook.ui.NazunaVioletDim
+import com.nazuna.nightbook.ui.NeonRose
 import com.nazuna.nightbook.ui.NightBadge
 import com.nazuna.nightbook.ui.NightCard
 import com.nazuna.nightbook.ui.NightSectionHeader
@@ -75,6 +79,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
 
 @Composable
 internal fun LauncherIconSettings(refreshTick: Int, onNotify: (String) -> Unit) {
@@ -176,14 +181,66 @@ internal fun DualProfileSettings(
     characterEntries: List<DualProfileEntryEntity>,
     onNotify: (String) -> Unit,
 ) {
+    val context = LocalContext.current
+    val prefs = remember(context) { AppPrefs(context.applicationContext) }
     val scope = rememberCoroutineScope()
     var side by rememberSaveable { mutableStateOf(ProfileSide.USER) }
     val drafts = rememberSaveableStateHolder()
     val entries = if (side == ProfileSide.USER) userEntries else characterEntries
     var editing by remember { mutableStateOf<DualProfileEntryEntity?>(null) }
     var deleting by remember { mutableStateOf<DualProfileEntryEntity?>(null) }
+    var pendingSuggestion by remember { mutableStateOf(ProfileSuggestion.fromJson(prefs.pendingProfileSuggestionJson)) }
     NightCard(Modifier.fillMaxWidth()) {
         NightSectionHeader("双档案", subtitle = "支持编辑条目与优先级权重（高权重优先注入）")
+        pendingSuggestion?.let { sug ->
+            Spacer(Modifier.height(10.dp))
+            NightCard(
+                modifier = Modifier.fillMaxWidth(),
+                color = SurfaceElevated,
+                accentStrip = NeonRose,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    NightBadge("双周待签字条款", accent = NeonRose)
+                    NightBadge(sug.category, accent = VendingCyan)
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(sug.content, color = TextPrimary, style = MaterialTheme.typography.bodyMedium)
+                if (sug.reason.isNotBlank()) {
+                    Spacer(Modifier.height(3.dp))
+                    Text("依据：${sug.reason}", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = {
+                        prefs.pendingProfileSuggestionJson = ""
+                        pendingSuggestion = null
+                        onNotify("已忽略本次档案建议。")
+                    }) { Text("先忽略", color = TextSecondary) }
+                    TextButton(onClick = {
+                        scope.launch {
+                            try {
+                                dao.upsertDualProfileEntry(
+                                    DualProfileEntryEntity(
+                                        profileSide = sug.side,
+                                        category = sug.category,
+                                        content = sug.content,
+                                        weight = sug.weight,
+                                    ),
+                                )
+                                prefs.pendingProfileSuggestionJson = ""
+                                pendingSuggestion = null
+                                onNotify("已写入双档案，下次对话生效。")
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                onNotify("写入双档案失败，请重试。")
+                            }
+                        }
+                    }) { Text("写进契约", color = MintStatus) }
+                }
+            }
+        }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(side == ProfileSide.USER, { side = ProfileSide.USER }, { Text("用户档案（关于我）") })
             FilterChip(side == ProfileSide.CHARACTER, { side = ProfileSide.CHARACTER }, { Text("角色档案（关于七草荠）") })
@@ -372,6 +429,65 @@ private fun ProfileEntryForm(dao: NightbookDao, side: ProfileSide, onNotify: (St
                 }
             },
         ) { Text(if (saving) "录入中" else "录入档案") }
+    }
+}
+
+@Composable
+internal fun NightCovenantPreferencesCard(prefs: AppPrefs, onNotify: (String) -> Unit) {
+    var startDate by remember { mutableStateOf(prefs.covenantStartDate) }
+    var beerPrice by remember { mutableStateOf(prefs.beerCanPriceYuan) }
+    var pickingDate by remember { mutableStateOf(false) }
+
+    NightCard(Modifier.fillMaxWidth(), accentStrip = BeerGold) {
+        NightSectionHeader("夜行纪年与啤酒换算", subtitle = "设定「第 1 夜」起始日与啤酒罐参考单价")
+        Spacer(Modifier.height(10.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("「第 1 夜」起始日", color = TextPrimary, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    text = if (startDate.isBlank()) "自动按本地最早记录算起" else "已指定：$startDate",
+                    color = TextSecondary,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+            if (startDate.isNotBlank()) {
+                TextButton(onClick = {
+                    prefs.covenantStartDate = ""
+                    startDate = ""
+                    onNotify("已恢复按最早记录自动编号。")
+                }) { Text("自动", color = TextSecondary) }
+            }
+            TextButton(onClick = { pickingDate = true }) { Text("选择日期", color = VendingCyan) }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text("啤酒基金换算单价（每罐）", color = TextPrimary, style = MaterialTheme.typography.bodySmall)
+        Spacer(Modifier.height(4.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(6.0, 8.0, 12.0, 15.0).forEach { price ->
+                FilterChip(
+                    selected = kotlin.math.abs(beerPrice - price) < 0.01,
+                    onClick = {
+                        beerPrice = price
+                        prefs.beerCanPriceYuan = price
+                        onNotify("啤酒罐参考单价已设为 ¥${price.toInt()}/罐")
+                    },
+                    label = { Text("¥${price.toInt()}/罐") },
+                )
+            }
+        }
+    }
+    if (pickingDate) {
+        val seed = runCatching { LocalDate.parse(startDate) }.getOrElse { LocalDate.now() }
+        NightDatePicker(seed, onDismiss = { pickingDate = false }) { picked ->
+            pickingDate = false
+            prefs.covenantStartDate = picked.toString()
+            startDate = picked.toString()
+            onNotify("已将 $picked 设为第 1 夜。")
+        }
     }
 }
 

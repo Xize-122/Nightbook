@@ -10,9 +10,9 @@ import android.provider.Settings
 import androidx.annotation.DrawableRes
 
 internal enum class LauncherIcon(val alias: String, @DrawableRes val icon: Int, val title: String) {
-    DEFAULT("LauncherDefault", R.drawable.avatar_nazuna, "默认角色"),
-    NEON_NIGHT("LauncherNeonNight", R.drawable.ic_nazuna_note, "霓虹夜行"),
-    MINIMAL_MOON("LauncherMinimalMoon", R.drawable.ic_nazuna_status, "极简月亮"),
+    DEFAULT("LauncherDefault", R.drawable.ic_launcher_preview_midnight, "午夜直视"),
+    NEON_NIGHT("LauncherNeonNight", R.drawable.ic_launcher_preview_blush, "微醺夜色"),
+    MINIMAL_MOON("LauncherMinimalMoon", R.drawable.ic_launcher_preview_vending, "售货机之夜"),
 }
 
 internal object AppIconManager {

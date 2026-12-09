@@ -28,7 +28,7 @@
 </details>
 
 - 包名：`com.nazuna.nightbook`
-- 版本：`0.5.2`（versionCode 23），Room v9
+- 版本：`0.6.0`（versionCode 24），Room v10
 - minSdk 26 / targetSdk 34
 - Kotlin + Jetpack Compose + Room + OkHttp
 
@@ -73,9 +73,9 @@ Windows 下使用 `gradlew.bat`。首次构建需下载依赖。构建产物位�
 
 ## 版本与构建产物
 
-当前版本为 `0.5.2`。变更见 `CHANGELOG.md`，验证见 `docs/verification/v0.5.2.md`。
+当前版本为 `0.6.0`。变更见 `CHANGELOG.md`，验证见 `docs/verification/v0.6.0.md`。
 
-- [下载最新 APK](https://github.com/Xize-122/Nightbook/releases/download/v0.5.2/Nightbook-v0.5.2-debug.apk)。仓库归档位于 `artifacts/apk/Nightbook-v0.5.2-debug.apk`。
+- [下载最新 APK](https://github.com/Xize-122/Nightbook/releases/download/v0.6.0/Nightbook-v0.6.0-debug.apk)。仓库归档位于 `artifacts/apk/Nightbook-v0.6.0-debug.apk`。
 - 历史 APK：`artifacts/apk/history/`
 - APK 清单与 SHA256：`artifacts/apk/APK清单与SHA256.md`
 - 最新版指针：`artifacts/apk/LATEST.txt`
