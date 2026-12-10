@@ -15,7 +15,59 @@ data class NotificationAssessment(val category: String, val exclude: Boolean, va
 }
 
 internal fun parseNotificationAssessments(root: JSONObject, expected: Set<Long>): Map<Long, NotificationAssessment> {
-    val array = root.getJSONArray("assessments")
+    val array = root.optJSONArray("assessments") ?: return emptyMap()
+    return parseNotificationAssessmentArray(array, expected)
+}
+
+internal fun parseNotificationAssessmentsSalvage(rawContent: String, expected: Set<Long>): Map<Long, NotificationAssessment> {
+    val arrKey = rawContent.indexOf("\"assessments\"")
+    if (arrKey < 0) return emptyMap()
+    val arrStart = rawContent.indexOf('[', arrKey)
+    if (arrStart < 0) return emptyMap()
+    val items = org.json.JSONArray()
+    var i = arrStart + 1
+    while (i < rawContent.length) {
+        val objStart = rawContent.indexOf('{', i)
+        if (objStart < 0) break
+        var depth = 0
+        var inString = false
+        var escaped = false
+        var objEnd = -1
+        for (j in objStart until rawContent.length) {
+            val ch = rawContent[j]
+            if (inString) {
+                if (escaped) {
+                    escaped = false
+                } else if (ch == '\\') {
+                    escaped = true
+                } else if (ch == '"') {
+                    inString = false
+                }
+            } else {
+                when (ch) {
+                    '"' -> inString = true
+                    '{' -> depth++
+                    '}' -> {
+                        depth--
+                        if (depth == 0) {
+                            objEnd = j
+                            break
+                        }
+                    }
+                }
+            }
+        }
+        if (objEnd < 0) break
+        runCatching { JSONObject(rawContent.substring(objStart, objEnd + 1)) }.getOrNull()?.let(items::put)
+        i = objEnd + 1
+    }
+    return parseNotificationAssessmentArray(items, expected)
+}
+
+private fun parseNotificationAssessmentArray(
+    array: org.json.JSONArray,
+    expected: Set<Long>,
+): Map<Long, NotificationAssessment> {
     val rows = mutableMapOf<Long, NotificationAssessment>()
     val seen = mutableSetOf<Long>()
     for (index in 0 until array.length()) {

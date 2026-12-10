@@ -1,5 +1,14 @@
 # 更新记录
 
+## 0.6.1
+
+- **修复 v0.6.0 复盘无法正确输出的多重根因**：
+  - **容错 JSON 与标题头解析重构**：重写 `splitReviewReply`、`tryExtractJsonObject` 与 `parseReviewResponse`——改用括号配平 + 字符串转义感知的 JSON 提取器，修复模型输出带 Markdown 粗体/列表前缀（`**TITLE:**`）、同行代码围栏（`` ```json{...} ``）、首部情绪标签（`〔安静〕`）、尾部附加说明含 `{}`、无 `review` 嵌套层的扁平 JSON、字符串型 `review` 或数组型板块字段时导致解析崩溃或把原始 JSON 原样吐入复盘正文的问题；同时修复 `第 N 夜` 标题前缀偶发重复。
+  - **修复复盘与通知筛选 Token 预算过紧及截断崩溃**：将单批 45 条通知筛选 `max_tokens` 由 `800` 提至 `3,000`，阶段/工作表复盘由 `1,400` 提至 `2,400`，全天复盘由 `2,000` 提至 `3,200`，双周结算提至 `2,800`；扩展 `effectiveMaxTokens` 推理模型识别（补充 `qwq` / `qwen3` / `glm-z1` / `gemini-2.5` / `gemini-3` / `deepseek-v3.2` / `gpt-5` 等并提至 6144–8192）；对复盘与通知筛选开启截断恢复（`salvageReviewFromTruncatedJson` / `parseNotificationAssessmentsSalvage`），即使触发 `finish_reason == "length"` 仍能完整挽救已生成板块与筛选条目，绝不丢弃整份复盘或吐出残缺 JSON。
+  - **修复手动复盘侵占后台自动额度与限流 2 秒闹钟死循环**：`AiMessageFilter.screenPending`、`LlmReviewClient.assessNotifications` 与 `settleBiweeklyIfDue` 改为透传调用方 `usageSource`，手动复盘不再误计入 `AUTO_REVIEW` 配额导致 18:00/23:00 定时复盘被 `DAILY_LIMIT_PAUSED` 熔断跳过；修复 `SummaryScheduler.scheduleAlarm` 在 `DAILY_LIMIT_PAUSED` / `BUDGET_GUARD_PAUSED` 暂停期间仍按 2 秒后重排闹钟的死循环（改为分别推迟至次日 `00:01` 与 6 小时后）。
+  - **修复手动重跑全天复盘被静默丢弃与小组件未刷新**：手动触发全天复盘改为强制落库更新（同时保留已有双周对比段落），并在保存后即时刷新 2×2 桌面小组件；补充 `NightbookDao.finishStage` 对 `SKIPPED_LOW_SIGNAL` 终态的幂等保护。
+- `versionCode` 升至 25，`versionName` 升至 `0.6.1`，Room 保持 v10，沿用同一 Debug 签名可直接覆盖升级 `v0.5.0`–`v0.6.0`。
+
 ## 0.6.0
 
 - **官方原图 Adaptive Icon 重塑（Android 8+ 双层自适应 + Android 13 单色层）**：

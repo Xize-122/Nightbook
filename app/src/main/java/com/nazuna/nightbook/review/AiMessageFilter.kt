@@ -83,6 +83,7 @@ object AiMessageFilter {
         start: Long = Long.MIN_VALUE,
         end: Long = Long.MIN_VALUE,
         enforceAutoGuard: Boolean = false,
+        usageSource: ApiUsageSource = ApiUsageSource.AUTO_REVIEW,
     ): MessageFilterResult = withContext(Dispatchers.IO) {
         mutex.withLock {
             val app = context.applicationContext
@@ -96,7 +97,7 @@ object AiMessageFilter {
             }
             val now = System.currentTimeMillis()
             evaluatePending(NightbookDatabase.get(app), prefs.activeModelId, maxBatches, start, end, now) {
-                LlmReviewClient.assessNotifications(app, it)
+                LlmReviewClient.assessNotifications(app, it, usageSource = usageSource)
             }.also { result ->
                 if (result.evaluated > 0) {
                     prefs.lastMessageFilterAt = now

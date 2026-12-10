@@ -370,12 +370,17 @@ abstract class NightbookDao {
 
     /** Keeps the review and its newly drafted todos all-or-nothing, preserving biweekly sections. */
     @Transaction
-    open suspend fun saveNightlyReview(review: DailyReviewEntity, newTodos: List<TodoEntity>) {
+    open suspend fun saveNightlyReview(
+        review: DailyReviewEntity,
+        newTodos: List<TodoEntity>,
+        forceReplace: Boolean = false,
+    ) {
         val current = dailyReview(review.date)
         if (current == null) {
             upsertDailyReview(review)
         } else {
-            val useIncoming = (current.coverageEnd ?: current.createdAt) <= (review.coverageEnd ?: review.createdAt)
+            val useIncoming = forceReplace ||
+                (current.coverageEnd ?: current.createdAt) <= (review.coverageEnd ?: review.createdAt)
             val latest = if (useIncoming) review else current
             val other = if (useIncoming) current else review
             val merged = if (latest.reviewType != "BIWEEKLY" && other.reviewType == "BIWEEKLY") {
@@ -458,7 +463,10 @@ abstract class NightbookDao {
         review: PhasedReviewEntity?,
         todos: List<TodoEntity> = emptyList(),
     ) {
-        if (summaryWindow(window.id)?.state in setOf("SAVED", "EMPTY", "EXPIRED", "NO_CAPTURE", "FAILED_STOPPED")) return
+        if (summaryWindow(window.id)?.state in setOf(
+                "SAVED", "EMPTY", "EXPIRED", "NO_CAPTURE", "FAILED_STOPPED", "SKIPPED_LOW_SIGNAL",
+            )
+        ) return
         val reviewId = review?.let { insertPhasedReview(it) }
         saveReviewTodos(todos)
         saveSummaryWindow(window.copy(reviewId = reviewId))

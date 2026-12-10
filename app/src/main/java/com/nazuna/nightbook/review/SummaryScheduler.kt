@@ -62,6 +62,17 @@ object SummaryScheduler {
         return null
     }
 
+    internal fun pausedNextAlarmMillis(reason: String, now: Long, zone: ZoneId): Long = when (reason) {
+        "DAILY_LIMIT_PAUSED" -> Instant.ofEpochMilli(now)
+            .atZone(zone)
+            .toLocalDate()
+            .plusDays(1)
+            .atStartOfDay(zone)
+            .toInstant()
+            .toEpochMilli() + 60_000L
+        else -> now + 6L * 3_600_000L
+    }
+
     internal fun failedWindow(row: SummaryWindowEntity): SummaryWindowEntity {
         val count = row.retryCount + 1
         return row.copy(
@@ -145,12 +156,18 @@ object SummaryScheduler {
                 val cursor = prefs.summaryCursor
                 val dao = NightbookDatabase.get(app).dao()
                 val pending = dueWindows(dao, plan, cursor, now, zone).filter { it.savedRow?.state !in terminalStates }
+                val pauseReason = if (pending.isNotEmpty()) autoPauseReason(app, prefs) else null
                 val floor = now + if (watchdog) RETRY_MILLIS else 2_000L
-                val dueTarget = pending.minOfOrNull {
-                    maxOf(floor, it.window.end.toEpochMilli(), prefs.summaryWindowRetryAt(it.window.id))
+                val dueTarget = if (pauseReason != null) {
+                    pausedNextAlarmMillis(pauseReason, now, zone)
+                } else {
+                    pending.minOfOrNull {
+                        maxOf(floor, it.window.end.toEpochMilli(), prefs.summaryWindowRetryAt(it.window.id))
+                    }
                 }
                 val next = plan.next(Instant.ofEpochMilli(maxOf(now, cursor)), zone)
                     .firstOrNull()?.first()?.end?.toEpochMilli()
+                    ?.let { if (pauseReason != null) maxOf(it, pausedNextAlarmMillis(pauseReason, now, zone)) else it }
                 val target = listOfNotNull(dueTarget, next).minOrNull()
                 val alarm = app.getSystemService(AlarmManager::class.java) ?: return@withLock
                 val pendingIntent = PendingIntent.getBroadcast(

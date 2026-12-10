@@ -176,7 +176,7 @@ private fun limitedWorkbookMarkdown(markdown: String): String {
 }
 
 private val reviewHeader = Regex("""^(TITLE|NOTE)\s*[:：]\s*(.*)$""", RegexOption.IGNORE_CASE)
-private val generatedPrefix = Regex("""^\[(?:工作表|阶段[^\]]*|全天[^\]]*)]\s*""")
+private val generatedPrefix = Regex("""^(?:\[(?:工作表|阶段[^\]]*|全天[^\]]*)]|第\s*\d+\s*夜)\s*[·:：\-—]?\s*""")
 private val datePrefix = Regex("""^(?:\d{4}[-/年])?\d{1,2}[-/月]\d{1,2}日?[\s:：\-·、]*""")
 private val sentenceEnd = Regex("""[。！？!?]|(?<!\d)\.(?=\s|$)|\n""")
 
@@ -196,29 +196,51 @@ internal data class ReviewReply(val body: String, val title: String, val note: S
         }
 }
 
+private fun normalizeHeaderCandidate(line: String): String = line
+    .trim()
+    .replace("**", "")
+    .replace("__", "")
+    .trimStart('#', '-', '*', '•', ' ', '\t')
+    .trim()
+
 internal fun splitReviewReply(content: String): ReviewReply {
-    val lines = content.trim().lineSequence().iterator()
+    val strippedMood = ExpressionTagParser.parse(content.trim().removePrefix("\uFEFF"), streaming = false)
+        .visibleText.ifBlank { content.trim().removePrefix("\uFEFF") }
+    val allLines = strippedMood.lines()
     var title = ""
     var note = ""
-    var hasBody = false
-    val body = buildString {
-        while (lines.hasNext()) {
-            val line = lines.next()
-            if (!hasBody) {
-                val trimmed = line.trim().removePrefix("**").removeSuffix("**")
-                if (trimmed.isBlank() || trimmed == "```" || trimmed.equals("```json", true)) continue
-                val match = reviewHeader.matchEntire(trimmed)
-                if (match != null) {
-                    val text = match.groupValues[2].removePrefix("**").trim()
-                    if (match.groupValues[1].equals("TITLE", true)) title = text else note = text
-                    continue
-                }
-                hasBody = true
+    val bodyLines = ArrayList<String>(allLines.size)
+    var reachedJson = false
+    for (line in allLines) {
+        val rawTrim = line.trim()
+        if (!reachedJson) {
+            if (rawTrim.isBlank() && bodyLines.isEmpty()) continue
+            if (rawTrim == "```" || rawTrim.equals("```json", true)) {
+                if (bodyLines.isEmpty()) continue
             }
-            appendLine(line)
+            if (rawTrim.contains('{')) {
+                reachedJson = true
+                val cleanedLine = rawTrim.replaceFirst(Regex("^```(?:json)?\\s*", RegexOption.IGNORE_CASE), "")
+                bodyLines += cleanedLine
+                continue
+            }
+            val headerMatch = reviewHeader.matchEntire(normalizeHeaderCandidate(line))
+            if (headerMatch != null) {
+                val value = headerMatch.groupValues[2].replace("**", "").trim()
+                if (headerMatch.groupValues[1].equals("TITLE", true)) {
+                    if (title.isBlank()) title = value
+                } else {
+                    if (note.isBlank()) note = value
+                }
+                continue
+            }
         }
+        bodyLines += line
     }
-    return ReviewReply(body.trimEnd().removeSuffix("```").trimEnd(), title, note)
+    var body = bodyLines.joinToString("\n").trim()
+    body = body.replaceFirst(Regex("^```(?:json)?\\s*", RegexOption.IGNORE_CASE), "")
+    if (body.endsWith("```")) body = body.removeSuffix("```").trimEnd()
+    return ReviewReply(body.trim(), title, note)
 }
 
 private fun String.compact(): String = replace(whitespace, " ").trim()
