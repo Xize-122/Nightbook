@@ -68,6 +68,13 @@ internal class ApiUsageTracker(context: Context) {
 
     fun todayAutoCalls(): Int = today()[ApiUsageSource.AUTO_REVIEW]?.calls ?: 0
 
+    fun todayAutoFailures(): Int = today()[ApiUsageSource.AUTO_REVIEW]?.failures ?: 0
+
+    fun todayAutoSuccessfulCalls(): Int {
+        val total = today()[ApiUsageSource.AUTO_REVIEW] ?: return 0
+        return (total.calls - total.failures).coerceAtLeast(0)
+    }
+
     companion object {
         private val changes = MutableStateFlow(0L)
         val updates = changes.asStateFlow()

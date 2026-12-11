@@ -149,7 +149,7 @@ class Version061Test {
         assertTrue(LlmReviewClient.effectiveMaxTokens("qwq-32b", 1_400) >= 6_144)
         assertTrue(LlmReviewClient.effectiveMaxTokens("qwen3-235b-a22b", 1_400) >= 6_144)
         assertTrue(LlmReviewClient.effectiveMaxTokens("gemini-2.5-pro", 1_400) >= 6_144)
-        assertTrue(LlmReviewClient.effectiveMaxTokens("deepseek-reasoner", 3_200) <= 8_192)
+        assertTrue(LlmReviewClient.effectiveMaxTokens("deepseek-reasoner", 3_200) <= 16_384)
     }
 
     @Test

@@ -1,5 +1,14 @@
 # 更新记录
 
+## 0.6.2
+
+- **彻底修复定时自动复盘（显式闹钟唤醒后）无法生成的多重根因**：
+  - **解除过紧的默认每日调用限额与连环滚雪球阻断**：每日后台自动调用上限默认由 `8` 次提升至 `24` 次（保留用户自定义值，仅将未改动的旧默认值 `8` 平滑迁移至 `24`，设置页提供「不限 / 12 / 24（推荐）/ 40」四档）；`SummaryScheduler.autoPauseReason` 改按**有效成功调用**计费（保留防无限重试风暴的硬熔断兜底，不再因网络抖动/超时失败提前吃光当日配额）；定时阶段复盘的后台通知筛选收紧至单批（45 条），防止筛选把额度耗尽导致 `18:00` / `23:00` 正式复盘被 `DAILY_LIMIT_PAUSED` 跳过；切换每日上限或预算熔断开关后即时调用 `SummaryScheduler.scheduleNext` 解除次日冻结。
+  - **修复预算熔断跨月/换端点永久卡死**：`AppPrefs.ensureBillingMonth()` 跨月时同步清空上月残留的 `monthStartBalance` / `lastKnownBalance`，且 `BUDGET_GUARD_PAUSED` 仅对 DeepSeek 官方接口（`api.deepseek.com`）生效。
+  - **修复后台 60 秒唤醒锁提前释放与 `FAILED_STOPPED` 永久死锁**：将 `SummaryAlarmReceiver` 与 `NightWatchService` 自动复盘唤醒锁由 `60` 秒延长至 `5` 分钟（任务结束即在 `finally` 释放），杜绝熄屏 Doze 下长复盘中途断流超时；定时窗口失败原因现直接写入「调度自检日志」并在日报/终态失败时回填首页失败提示；设置页点击「补跑到期总结」改为显式手动补跑模式（写入 `MANUAL_CATCH_UP` 调度日志、不受自动限流拦截、走 `MANUAL_REVIEW` 统计，并自动捞回近 48 小时内已陷入 `FAILED_STOPPED` 的失败窗口重新执行）。
+  - **增强 DeepSeek 新模型兼容（`deepseek-v4-pro` / `deepseek-flash`）与解析容错**：`effectiveMaxTokens` 新增识别 `deepseek-v4` 系列并将推理模型输出上限放宽至 `8,192–16,384`（`deepseek-flash` 保持轻快标准上限），同时在 `callChat` 中加入 HTTP 400 `max_tokens` / `temperature` 一次性自动兼容降级重试；修复未闭合 `<think>` 截断标签泄漏、推理占满额度时的清晰中文报错、前言+截断 JSON 识别、数组型截断板块挽救及尾随逗号容错解析。
+- `versionCode` 升至 26，`versionName` 升至 `0.6.2`，Room 保持 v10，沿用同一 Debug 签名可直接覆盖升级 `v0.5.0`–`v0.6.1`。
+
 ## 0.6.1
 
 - **修复 v0.6.0 复盘无法正确输出的多重根因**：

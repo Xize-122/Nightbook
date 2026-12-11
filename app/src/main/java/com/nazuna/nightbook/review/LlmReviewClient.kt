@@ -165,9 +165,9 @@ object LlmReviewClient {
         val isReasoning = id.contains("reasoner") || id.contains("thinking") ||
             id.contains("qwq") || id.contains("qwen3") || id.contains("glm-z1") ||
             id.contains("minimax-m1") || id.contains("gemini-2.5") || id.contains("gemini-3") ||
-            id.contains("deepseek-v3.2") ||
+            id.contains("deepseek-v3.2") || id.contains("deepseek-v4") ||
             Regex("""(?:^|[-_/])(r1|o1|o3|o4|gpt-5)(?:$|[-_/])""").containsMatchIn(id)
-        return if (isReasoning) maxOf(baseTokens * 4, 6_144).coerceAtMost(8_192) else baseTokens
+        return if (isReasoning) maxOf(baseTokens * 4, 8_192).coerceAtMost(16_384) else baseTokens
     }
 
     private val client = OkHttpClient.Builder()
@@ -1248,17 +1248,20 @@ object LlmReviewClient {
             ApiUsageTracker(context).record(usageSource, 0, 0, success = false)
             throw AiException("大模型响应不是合法 JSON。")
         }
-        val message = root.optJSONArray("choices")
-            ?.optJSONObject(0)
-            ?.optJSONObject("message")
+        val choice = root.optJSONArray("choices")?.optJSONObject(0)
+        val message = choice?.optJSONObject("message")
             ?: run {
                 ApiUsageTracker(context).record(usageSource, 0, 0, success = false)
                 throw AiException("大模型响应缺少 message。")
             }
+        val truncated = choice.optString("finish_reason") == "length"
         val rawContent = messageContent(message)
         val nativeReasoning = message.optString("reasoning_content", "").trim()
         if (rawContent.isBlank()) {
             ApiUsageTracker(context).record(usageSource, 0, 0, success = false)
+            if (nativeReasoning.isNotBlank() || truncated) {
+                throw AiException("推理过程占满了输出额度，正文未生成；可切换 deepseek-flash 等对话模型或缩小复盘范围后重试。")
+            }
             throw AiException("大模型没有返回正文。")
         }
         val (cleanContent, tagReasoning) = splitThinkTags(rawContent)
@@ -1268,6 +1271,9 @@ object LlmReviewClient {
         }.joinToString("\n\n").take(MAX_REASONING_CHARS)
         if (cleanContent.isBlank()) {
             ApiUsageTracker(context).record(usageSource, 0, 0, success = false)
+            if (reasoning.isNotBlank() || truncated) {
+                throw AiException("推理过程占满了输出额度，正文未生成；可切换 deepseek-flash 等对话模型或缩小复盘范围后重试。")
+            }
             throw AiException("大模型正文为空。")
         }
 
@@ -1278,7 +1284,6 @@ object LlmReviewClient {
             ?: usage?.optLong("output_tokens", 0L) ?: 0L
         ApiUsageTracker(context).record(usageSource, promptTokens, completionTokens, success = true)
         recordUsageAndScheduleBalance(context, promptTokens, completionTokens)
-        val truncated = root.optJSONArray("choices")?.optJSONObject(0)?.optString("finish_reason") == "length"
         if (truncated && !allowTruncated) {
             throw AiException("模型输出被截断，请缩小输入范围后重试。")
         }
@@ -1303,10 +1308,37 @@ object LlmReviewClient {
         if (model.isBlank()) throw AiException("模型池里没有选中的模型。")
 
         val messages = buildChatMessages(systemPrompt, userText, imageDataUrl, history)
+        val initialMaxTokens = effectiveMaxTokens(model, maxTokens)
+        return executeChatCompletion(
+            context = context,
+            baseUrl = baseUrl,
+            apiKey = apiKey,
+            model = model,
+            messages = messages,
+            temperature = temperature,
+            requestedMaxTokens = initialMaxTokens,
+            usageSource = usageSource,
+            allowTruncated = allowTruncated,
+            allowCompatRetry = true,
+        )
+    }
+
+    private fun executeChatCompletion(
+        context: Context,
+        baseUrl: String,
+        apiKey: String,
+        model: String,
+        messages: JSONArray,
+        temperature: Double?,
+        requestedMaxTokens: Int,
+        usageSource: ApiUsageSource,
+        allowTruncated: Boolean,
+        allowCompatRetry: Boolean,
+    ): ModelOutput {
         val payload = JSONObject().apply {
             put("model", model)
-            put("temperature", temperature)
-            put("max_tokens", effectiveMaxTokens(model, maxTokens))
+            if (temperature != null) put("temperature", temperature)
+            put("max_tokens", requestedMaxTokens)
             put("stream", false)
             put("messages", messages)
         }
@@ -1334,6 +1366,38 @@ object LlmReviewClient {
         response.use { result ->
             val rawBody = result.body?.string().orEmpty()
             if (!result.isSuccessful) {
+                if (allowCompatRetry && result.code == 400) {
+                    val lowered = rawBody.lowercase(Locale.ROOT)
+                    if (lowered.contains("max_tokens") && requestedMaxTokens > 4_096) {
+                        val fallbackTokens = if (requestedMaxTokens > 8_192) 8_192 else 4_096
+                        return executeChatCompletion(
+                            context = context,
+                            baseUrl = baseUrl,
+                            apiKey = apiKey,
+                            model = model,
+                            messages = messages,
+                            temperature = temperature,
+                            requestedMaxTokens = fallbackTokens,
+                            usageSource = usageSource,
+                            allowTruncated = allowTruncated,
+                            allowCompatRetry = false,
+                        )
+                    }
+                    if (lowered.contains("temperature") && temperature != null) {
+                        return executeChatCompletion(
+                            context = context,
+                            baseUrl = baseUrl,
+                            apiKey = apiKey,
+                            model = model,
+                            messages = messages,
+                            temperature = null,
+                            requestedMaxTokens = requestedMaxTokens,
+                            usageSource = usageSource,
+                            allowTruncated = allowTruncated,
+                            allowCompatRetry = false,
+                        )
+                    }
+                }
                 ApiUsageTracker(context).record(usageSource, 0, 0, success = false)
                 val suffix = apiErrorMessage(rawBody)
                 throw AiException("接口返回 HTTP ${result.code}${if (suffix.isBlank()) "" else "：$suffix"}")
@@ -1769,11 +1833,11 @@ object LlmReviewClient {
     private fun looksLikeJsonPayload(body: String): Boolean {
         val trimmed = body.trimStart()
         if (trimmed.startsWith("{") || trimmed.startsWith("```json", ignoreCase = true)) return true
-        return Regex("""^\s*(?:```(?:json)?\s*)?\{\s*"(?:review|greeting|core_conclusion|progress_and_anomalies|spending_and_tasks|work_todos|life_todos|immediate_tasks|title|note)"""").containsMatchIn(trimmed)
+        return Regex("""\{\s*"(?:review|greeting|core_conclusion|progress_and_anomalies|spending_and_tasks|work_todos|life_todos|immediate_tasks|title|note)"""").containsMatchIn(trimmed)
     }
 
     /**
-     * Recovers string fields from a truncated or slightly malformed JSON review payload
+     * Recovers string or string-array fields from a truncated or slightly malformed JSON review payload
      * (e.g. when finish_reason == "length" cuts off mid-todo array after review sections are done).
      */
     private fun salvageReviewFromTruncatedJson(raw: String): JSONObject? {
@@ -1788,7 +1852,9 @@ object LlmReviewClient {
         val root = JSONObject()
         var foundContent = false
         for (field in fields) {
-            val extracted = extractLooseJsonStringField(raw, field) ?: continue
+            val extracted = extractLooseJsonStringField(raw, field)
+                ?: extractLooseJsonStringArrayField(raw, field)
+                ?: continue
             if (extracted.isBlank()) continue
             when (field) {
                 "title", "note", "user_note", "next_preview" -> root.put(field, extracted)
@@ -1801,6 +1867,58 @@ object LlmReviewClient {
         if (!foundContent) return null
         root.put("review", review)
         return root
+    }
+
+    private fun extractLooseJsonStringArrayField(raw: String, key: String): String? {
+        val keyRegex = Regex(""""${Regex.escape(key)}"\s*:\s*\[""")
+        val match = keyRegex.find(raw) ?: return null
+        val items = mutableListOf<String>()
+        var i = match.range.last + 1
+        while (i < raw.length) {
+            while (i < raw.length && (raw[i].isWhitespace() || raw[i] == ',')) i++
+            if (i >= raw.length || raw[i] == ']') break
+            if (raw[i] != '"') break
+            val sb = StringBuilder()
+            i++
+            var closed = false
+            while (i < raw.length) {
+                val ch = raw[i]
+                if (ch == '\\') {
+                    if (i + 1 >= raw.length) break
+                    when (val next = raw[i + 1]) {
+                        '"' -> sb.append('"')
+                        '\\' -> sb.append('\\')
+                        '/' -> sb.append('/')
+                        'n' -> sb.append('\n')
+                        'r' -> sb.append('\r')
+                        't' -> sb.append('\t')
+                        'u' -> {
+                            if (i + 5 < raw.length) {
+                                raw.substring(i + 2, i + 6).toIntOrNull(16)?.let { sb.append(it.toChar()) }
+                                i += 4
+                            }
+                        }
+                        else -> sb.append(next)
+                    }
+                    i += 2
+                } else if (ch == '"') {
+                    closed = true
+                    i++
+                    break
+                } else {
+                    sb.append(ch)
+                    i++
+                }
+            }
+            val item = sb.toString().trim()
+            if (closed && item.isNotBlank()) {
+                items += item
+            } else if (!closed) {
+                if (item.length >= 8) items += item
+                break
+            }
+        }
+        return items.takeIf { it.isNotEmpty() }?.joinToString("；")
     }
 
     private fun extractLooseJsonStringField(raw: String, key: String): String? {
@@ -2020,7 +2138,7 @@ object LlmReviewClient {
         }
         // Fast path: whole text is a valid JSON object
         if (text.startsWith("{") && text.endsWith("}")) {
-            runCatching { JSONObject(text) }.getOrNull()?.let { return it }
+            parseJsonObjectLenient(text)?.let { return it }
         }
         // Brace-balanced scan respecting JSON strings and escapes
         var idx = 0
@@ -2056,7 +2174,7 @@ object LlmReviewClient {
                 }
             }
             if (end > start) {
-                runCatching { JSONObject(text.substring(start, end + 1)) }.getOrNull()?.let { return it }
+                parseJsonObjectLenient(text.substring(start, end + 1))?.let { return it }
                 idx = end + 1
             } else {
                 // Outermost JSON object is truncated (unclosed '{'); do not silently descend into an inner nested object.
@@ -2065,6 +2183,52 @@ object LlmReviewClient {
             }
         }
         return null
+    }
+
+    private fun parseJsonObjectLenient(raw: String): JSONObject? {
+        runCatching { JSONObject(raw) }.getOrNull()?.let { return it }
+        val cleaned = stripTrailingCommasOutsideStrings(raw)
+        if (cleaned == raw) return null
+        return runCatching { JSONObject(cleaned) }.getOrNull()
+    }
+
+    private fun stripTrailingCommasOutsideStrings(raw: String): String {
+        val sb = StringBuilder(raw.length)
+        var inString = false
+        var escaped = false
+        var i = 0
+        while (i < raw.length) {
+            val ch = raw[i]
+            if (inString) {
+                sb.append(ch)
+                if (escaped) {
+                    escaped = false
+                } else if (ch == '\\') {
+                    escaped = true
+                } else if (ch == '"') {
+                    inString = false
+                }
+                i++
+                continue
+            }
+            if (ch == '"') {
+                inString = true
+                sb.append(ch)
+                i++
+                continue
+            }
+            if (ch == ',') {
+                var look = i + 1
+                while (look < raw.length && raw[look].isWhitespace()) look++
+                if (look < raw.length && (raw[look] == '}' || raw[look] == ']')) {
+                    i++
+                    continue
+                }
+            }
+            sb.append(ch)
+            i++
+        }
+        return sb.toString()
     }
 
     private fun extractJsonObject(content: String): JSONObject {
@@ -2080,13 +2244,20 @@ object LlmReviewClient {
         }
     }
 
-    private fun splitThinkTags(content: String): Pair<String, String> {
+    internal fun splitThinkTags(content: String): Pair<String, String> {
         val tagRegex = Regex("(?is)<think(?:ing)?>\\s*(.*?)\\s*</think(?:ing)?>")
-        val reasoning = tagRegex.findAll(content)
+        val reasons = tagRegex.findAll(content)
             .mapNotNull { it.groupValues.getOrNull(1)?.trim()?.takeIf(String::isNotBlank) }
-            .joinToString("\n\n")
-        val clean = tagRegex.replace(content, "").trim()
-        return clean to reasoning
+            .toMutableList()
+        var clean = tagRegex.replace(content, "").trim()
+        // Handle an unclosed trailing <think>/<thinking> block caused by max_tokens truncation.
+        val openRegex = Regex("(?is)<think(?:ing)?>\\s*(.*)$")
+        openRegex.find(clean)?.let { match ->
+            val tail = match.groupValues.getOrNull(1)?.trim().orEmpty()
+            if (tail.isNotBlank()) reasons += tail
+            clean = clean.substring(0, match.range.first).trim()
+        }
+        return clean to reasons.joinToString("\n\n")
     }
 
     private fun positiveAmount(obj: JSONObject): Double {

@@ -41,25 +41,53 @@ object SummaryScheduler {
     internal const val EXTRA_SCHEDULED_AT = "scheduled_at"
     private const val TAG = "SummaryScheduler"
     private const val RETRY_MILLIS = 15 * 60 * 1000L
+    private const val MANUAL_RETRY_FAILED_LOOKBACK_MS = 48L * 3_600_000L
     private val terminalStates = setOf("EMPTY", "SAVED", "EXPIRED", "NO_CAPTURE", "FAILED_STOPPED", "SKIPPED_LOW_SIGNAL")
     private val runMutex = Mutex()
     private val alarmMutex = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    internal fun autoPauseReason(context: Context, prefs: AppPrefs): String? {
-        if (prefs.autoAiBudgetGuardEnabled && prefs.monthlyBudgetYuan > 0.0 &&
-            prefs.monthStartBalance > 0.0 && prefs.lastKnownBalance > 0.0
+    internal fun evaluateAutoPauseReason(
+        budgetGuardEnabled: Boolean,
+        isDeepSeek: Boolean,
+        monthlyBudgetYuan: Double,
+        monthStartBalance: Double,
+        lastKnownBalance: Double,
+        dailyLimit: Int,
+        todayAutoCalls: Int,
+        todayAutoFailures: Int,
+    ): String? {
+        if (budgetGuardEnabled && isDeepSeek && monthlyBudgetYuan > 0.0 &&
+            monthStartBalance > 0.0 && lastKnownBalance > 0.0
         ) {
-            val spent = (prefs.monthStartBalance - prefs.lastKnownBalance).coerceAtLeast(0.0)
-            if (spent >= prefs.monthlyBudgetYuan) {
+            val spent = (monthStartBalance - lastKnownBalance).coerceAtLeast(0.0)
+            if (spent >= monthlyBudgetYuan) {
                 return "BUDGET_GUARD_PAUSED"
             }
         }
-        val limit = prefs.dailyAutoCallLimit
-        if (limit > 0 && ApiUsageTracker(context).todayAutoCalls() >= limit) {
-            return "DAILY_LIMIT_PAUSED"
+        if (dailyLimit > 0) {
+            val successful = (todayAutoCalls - todayAutoFailures).coerceAtLeast(0)
+            val hardAttemptCeiling = maxOf(dailyLimit * 2, dailyLimit + 10)
+            if (successful >= dailyLimit || todayAutoCalls >= hardAttemptCeiling) {
+                return "DAILY_LIMIT_PAUSED"
+            }
         }
         return null
+    }
+
+    internal fun autoPauseReason(context: Context, prefs: AppPrefs): String? {
+        prefs.ensureBillingMonth()
+        val tracker = ApiUsageTracker(context)
+        return evaluateAutoPauseReason(
+            budgetGuardEnabled = prefs.autoAiBudgetGuardEnabled,
+            isDeepSeek = isDeepSeekEndpoint(prefs.apiBaseUrl),
+            monthlyBudgetYuan = prefs.monthlyBudgetYuan,
+            monthStartBalance = prefs.monthStartBalance,
+            lastKnownBalance = prefs.lastKnownBalance,
+            dailyLimit = prefs.dailyAutoCallLimit,
+            todayAutoCalls = tracker.todayAutoCalls(),
+            todayAutoFailures = tracker.todayAutoFailures(),
+        )
     }
 
     internal fun pausedNextAlarmMillis(reason: String, now: Long, zone: ZoneId): Long = when (reason) {
@@ -95,15 +123,24 @@ object SummaryScheduler {
     private data class DueWindow(val window: SummaryWindow, val savedRow: SummaryWindowEntity?)
 
     private suspend fun dueWindows(
-        dao: NightbookDao, plan: SummaryPlan, cursor: Long, now: Long, zone: ZoneId,
+        dao: NightbookDao,
+        plan: SummaryPlan,
+        cursor: Long,
+        now: Long,
+        zone: ZoneId,
+        includeFailedStopped: Boolean = false,
     ): List<DueWindow> {
         val effectiveNow = now + EARLY_TRIGGER_TOLERANCE_MS
         val cutoff = now - 7 * 86_400_000L
+        val failedLookback = now - MANUAL_RETRY_FAILED_LOOKBACK_MS
         val rows = dao.summaryWindowsForScheduling(cutoff, effectiveNow)
         val byId = rows.associateBy { it.id }
         val byCoverage = rows.groupBy { it.coverage }
         val unfinished = rows
-            .filter { it.state in setOf("PENDING", "RETRY", "RUNNING") }
+            .filter {
+                it.state in setOf("PENDING", "RETRY", "RUNNING") ||
+                    (includeFailedStopped && it.state == "FAILED_STOPPED" && it.endMillis >= failedLookback)
+            }
             .groupBy { LocalDate.parse(it.reportDate) }
             .flatMap { (date, pending) ->
                 val ids = pending.mapTo(hashSetOf()) { it.id }
@@ -209,25 +246,44 @@ object SummaryScheduler {
             }
         }
 
-    suspend fun runDue(context: Context, traceId: Long? = null): Unit = runMutex.withLock {
+    suspend fun runDue(
+        context: Context,
+        traceId: Long? = null,
+        manualCatchUp: Boolean = false,
+    ): Unit = runMutex.withLock {
         val app = context.applicationContext
         val prefs = AppPrefs(app)
         val plan = prefs.summaryPlan
         val trace = ScheduleTraceLog(app)
         val dao = NightbookDatabase.get(app).dao()
         val now = System.currentTimeMillis()
+        val effectiveTraceId = traceId ?: if (manualCatchUp) trace.manualCatchUp(now) else null
         val cursor = prefs.summaryCursor
         val zone = ZoneId.systemDefault()
         val cutoff = Instant.ofEpochMilli(now).minus(7, ChronoUnit.DAYS)
         var saved = 0
+        var failures = 0
+        var lastFailureReason = ""
         var contiguous = true
         try {
-            val due = dueWindows(dao, plan, cursor, now, zone)
+            val due = dueWindows(dao, plan, cursor, now, zone, includeFailedStopped = manualCatchUp)
+            val actionable = due.filter { item ->
+                val state = item.savedRow?.state
+                state !in terminalStates || (manualCatchUp && state == "FAILED_STOPPED")
+            }
             if (due.isEmpty()) {
-                trace.outcome(traceId, "NO_DUE_WINDOWS")
-            } else {
+                trace.outcome(effectiveTraceId, "NO_DUE_WINDOWS")
+                if (manualCatchUp) {
+                    NazunaNotifier.refresh(app, NazunaStatus.AutoSummary("当前没有到期或失败的总结窗口需要补跑。"))
+                }
+            } else if (actionable.isEmpty()) {
+                trace.outcome(effectiveTraceId, "ALL_WINDOWS_TERMINAL")
+                if (manualCatchUp) {
+                    NazunaNotifier.refresh(app, NazunaStatus.AutoSummary("近期到期窗口已处理完毕，无需补跑。"))
+                }
+            } else if (!manualCatchUp) {
                 autoPauseReason(app, prefs)?.let { pauseReason ->
-                    trace.outcome(traceId, pauseReason)
+                    trace.outcome(effectiveTraceId, pauseReason)
                     return@withLock
                 }
             }
@@ -252,6 +308,10 @@ object SummaryScheduler {
                         endMillis = window.end.toEpochMilli(),
                         state = "PENDING",
                     )
+                    if (manualCatchUp && row.state == "FAILED_STOPPED") {
+                        row = row.copy(state = "PENDING", retryCount = 0)
+                        prefs.setSummaryWindowRetryAt(window.id, 0)
+                    }
                     if (row.state in terminalStates) {
                         prefs.setSummaryWindowRetryAt(window.id, 0)
                         continue
@@ -259,24 +319,33 @@ object SummaryScheduler {
                     if (row.state == "RUNNING") {
                         row = failedWindow(row)
                         dao.saveSummaryWindow(row)
-                        trace.outcome(traceId, "${window.id} · ${row.state} · INTERRUPTED")
+                        trace.outcome(effectiveTraceId, "${window.id} · ${row.state} · INTERRUPTED")
                         if (row.state in terminalStates) continue
                     }
                     val expired = window.end <= cutoff
-                    if (!expired && prefs.summaryWindowRetryAt(window.id) > System.currentTimeMillis()) {
+                    if (!manualCatchUp && !expired && prefs.summaryWindowRetryAt(window.id) > System.currentTimeMillis()) {
                         groupTerminal = false
-                        trace.outcome(traceId, "${window.id} · RETRY_WAIT")
+                        trace.outcome(effectiveTraceId, "${window.id} · RETRY_WAIT")
                         continue
                     }
                     try {
                         if (expired) {
                             dao.saveSummaryWindow(row.copy(state = "EXPIRED"))
-                            trace.outcome(traceId, "${window.id} · EXPIRED")
+                            trace.outcome(effectiveTraceId, "${window.id} · EXPIRED")
                         } else {
                             dao.saveSummaryWindow(row.copy(state = "RUNNING"))
-                            val state = saveWindow(app, prefs, dao, window, row, cutoff, zone)
+                            val state = saveWindow(
+                                app = app,
+                                prefs = prefs,
+                                dao = dao,
+                                window = window,
+                                row = row,
+                                cutoff = cutoff,
+                                zone = zone,
+                                manualCatchUp = manualCatchUp,
+                            )
                             if (state == "SAVED") saved++
-                            trace.outcome(traceId, "${window.id} · $state")
+                            trace.outcome(effectiveTraceId, "${window.id} · $state")
                             prefs.lastAutoSummaryMillis = maxOf(prefs.lastAutoSummaryMillis, row.endMillis)
                         }
                         prefs.setSummaryWindowRetryAt(window.id, 0)
@@ -284,6 +353,13 @@ object SummaryScheduler {
                         throw cancelled
                     } catch (failure: Exception) {
                         Log.w(TAG, "Summary window failed", failure)
+                        val shortReason = failure.message
+                            ?.replace(Regex("\\s+"), " ")
+                            ?.trim()
+                            ?.take(120)
+                            .orEmpty()
+                        failures++
+                        if (shortReason.isNotBlank()) lastFailureReason = shortReason
                         val failed = failedWindow(row)
                         try {
                             dao.saveSummaryWindow(failed)
@@ -292,7 +368,7 @@ object SummaryScheduler {
                         } catch (writeFailure: Exception) {
                             groupTerminal = false
                             prefs.setSummaryWindowRetryAt(window.id, System.currentTimeMillis() + RETRY_MILLIS)
-                            trace.outcome(traceId, "${window.id} · RETRY_STATE_WRITE_FAILED")
+                            trace.outcome(effectiveTraceId, "${window.id} · RETRY_STATE_WRITE_FAILED")
                             Log.w(TAG, "Unable to save summary retry state", writeFailure)
                             continue
                         }
@@ -302,7 +378,11 @@ object SummaryScheduler {
                             window.id,
                             if (retrying) System.currentTimeMillis() + RETRY_MILLIS else 0,
                         )
-                        trace.outcome(traceId, "${window.id} · ${failed.state} (${failed.retryCount}/$MAX_WINDOW_RETRIES)")
+                        val suffix = if (shortReason.isNotBlank()) " · $shortReason" else ""
+                        trace.outcome(effectiveTraceId, "${window.id} · ${failed.state} (${failed.retryCount}/$MAX_WINDOW_RETRIES)$suffix")
+                        if (window.kind == "DAILY" || failed.state == "FAILED_STOPPED" || manualCatchUp) {
+                            prefs.markReviewFailed(shortReason.ifBlank { "定时复盘失败（${window.id}），请点此补跑或检查调度日志。" })
+                        }
                     }
                 }
                 if (!groupTerminal && end.toEpochMilli() > cursor) contiguous = false
@@ -310,9 +390,12 @@ object SummaryScheduler {
             }
             if (saved > 0) {
                 NazunaNotifier.refresh(app, NazunaStatus.AutoSummary("已保存 ${saved} 份总结，可在漫游笔记查看。"))
+            } else if (manualCatchUp && failures > 0) {
+                val hint = lastFailureReason.ifBlank { "请打开夜行契约 → 复盘与调度查看详情。" }
+                NazunaNotifier.refresh(app, NazunaStatus.AutoSummary("补跑失败：$hint"))
             }
         } finally {
-            withContext(NonCancellable) { scheduleAlarm(app, traceId = traceId) }
+            withContext(NonCancellable) { scheduleAlarm(app, traceId = effectiveTraceId) }
         }
     }
 
@@ -324,9 +407,11 @@ object SummaryScheduler {
         row: SummaryWindowEntity,
         cutoff: Instant,
         zone: ZoneId,
+        manualCatchUp: Boolean = false,
     ): String {
+        val usageSource = if (manualCatchUp) ApiUsageSource.MANUAL_REVIEW else ApiUsageSource.AUTO_REVIEW
         if (window.kind == "DAILY") {
-            when (val result = LlmReviewClient.run(app, window = window, zone = zone, usageSource = ApiUsageSource.AUTO_REVIEW)) {
+            when (val result = LlmReviewClient.run(app, window = window, zone = zone, usageSource = usageSource)) {
                 is ReviewOutcome.Success -> prefs.markReviewSucceeded(result.windowEndMillis)
                 is ReviewOutcome.Failure -> throw AiException(result.reason)
             }
@@ -334,7 +419,14 @@ object SummaryScheduler {
         }
         val start = row.startMillis
         val end = row.endMillis
-        AiMessageFilter.screenPending(app, maxBatches = 2, start = start, end = end, enforceAutoGuard = true)
+        AiMessageFilter.screenPending(
+            context = app,
+            maxBatches = if (manualCatchUp) 2 else 1,
+            start = start,
+            end = end,
+            enforceAutoGuard = !manualCatchUp,
+            usageSource = usageSource,
+        )
         val selection = selectReviewNotifications(dao.notifLogsInRange(start, end))
         val stageTransactions = reviewTransactions(dao.transactionsInRange(start, end))
         val hasData = selection.selected.isNotEmpty() || stageTransactions.isNotEmpty()
@@ -356,7 +448,7 @@ object SummaryScheduler {
             endTime = end,
             screen = false,
             zone = zone,
-            usageSource = ApiUsageSource.AUTO_REVIEW,
+            usageSource = usageSource,
         )
         dao.finishStage(
             row.copy(state = "SAVED"),

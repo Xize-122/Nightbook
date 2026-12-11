@@ -279,8 +279,22 @@ class AppPrefs(context: Context) {
 
     /** Maximum background automatic AI calls per local day (0 = unlimited). */
     var dailyAutoCallLimit: Int
-        get() = store.getInt("dailyAutoCallLimit", 8).coerceIn(0, 50)
-        set(value) = store.edit().putInt("dailyAutoCallLimit", value.coerceIn(0, 50)).apply()
+        get() {
+            if (!store.getBoolean("dailyAutoCallLimitV062Migrated", false)) {
+                val raw = store.getInt("dailyAutoCallLimit", DEFAULT_DAILY_AUTO_CALL_LIMIT)
+                val upgraded = if (raw == 8) DEFAULT_DAILY_AUTO_CALL_LIMIT else raw.coerceIn(0, 100)
+                store.edit()
+                    .putBoolean("dailyAutoCallLimitV062Migrated", true)
+                    .putInt("dailyAutoCallLimit", upgraded)
+                    .apply()
+                return upgraded
+            }
+            return store.getInt("dailyAutoCallLimit", DEFAULT_DAILY_AUTO_CALL_LIMIT).coerceIn(0, 100)
+        }
+        set(value) = store.edit()
+            .putBoolean("dailyAutoCallLimitV062Migrated", true)
+            .putInt("dailyAutoCallLimit", value.coerceIn(0, 100))
+            .apply()
 
     // ----- v0.6.0 Personal Nightbook style & Sleep Room -----
 
@@ -433,7 +447,7 @@ class AppPrefs(context: Context) {
             autoAiBudgetGuardEnabled = json.optBoolean("autoAiBudgetGuardEnabled", true)
         }
         if (json.has("dailyAutoCallLimit")) {
-            dailyAutoCallLimit = json.optInt("dailyAutoCallLimit", 8)
+            dailyAutoCallLimit = json.optInt("dailyAutoCallLimit", DEFAULT_DAILY_AUTO_CALL_LIMIT)
         }
         if (json.has("aiMessageFilterEnabled")) aiMessageFilterEnabled = json.optBoolean("aiMessageFilterEnabled", true)
         val budget = json.optDouble("monthlyBudgetYuan", Double.NaN)
@@ -604,6 +618,8 @@ class AppPrefs(context: Context) {
         if (raw == current) return false
         store.edit()
             .putString(KEY_BILLING_MONTH, current)
+            .remove(KEY_MONTH_START_BALANCE)
+            .remove(KEY_LAST_KNOWN_BALANCE)
             .putLong(KEY_MONTHLY_INPUT_TOKENS, 0L)
             .putLong(KEY_MONTHLY_OUTPUT_TOKENS, 0L)
             .putBoolean(KEY_BUDGET_80_ALERTED, false)
@@ -953,6 +969,7 @@ class AppPrefs(context: Context) {
         const val DEFAULT_MODEL_NAME = "deepseek-chat"
         const val DEFAULT_REVIEW_TIME = "22:30"
         const val DEFAULT_MONTHLY_BUDGET_YUAN = 50.0
+        const val DEFAULT_DAILY_AUTO_CALL_LIMIT = 24
 
         val DEFAULT_MODELS = listOf(
             AgentModel("deepseek-chat", "DeepSeek Chat"),

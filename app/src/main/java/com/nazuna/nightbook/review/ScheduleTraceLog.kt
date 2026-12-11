@@ -42,6 +42,13 @@ internal class ScheduleTraceLog(context: Context) {
         id
     }
 
+    fun manualCatchUp(now: Long): Long = synchronized(store) {
+        val records = recent()
+        val id = maxOf(now, (records.firstOrNull()?.id ?: 0L) + 1)
+        save(listOf(ScheduleTrace(id, now, now, "MANUAL_CATCH_UP", 0)) + records)
+        id
+    }
+
     fun outcome(id: Long?, text: String) {
         if (id == null) return
         update(id) {

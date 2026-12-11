@@ -35,7 +35,7 @@ class SummaryAlarmReceiver : BroadcastReceiver() {
 
     companion object {
         private const val TAG = "SummaryAlarmReceiver"
-        private const val WAKE_TIMEOUT_MS = 60_000L
+        private const val WAKE_TIMEOUT_MS = 300_000L
         private val wakeLocks = ConcurrentHashMap<Long, PowerManager.WakeLock>()
 
         private fun acquireWakeLock(context: Context, id: Long) {

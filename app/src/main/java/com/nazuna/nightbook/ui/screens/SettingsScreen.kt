@@ -1186,10 +1186,11 @@ internal fun SettingsScreen(
             }
         }
         item(key = "settings-auto-guard") {
-            val todayAuto = remember(permissionRefreshTick, dailyAutoLimit, budgetGuardEnabled) {
-                com.nazuna.nightbook.review.ApiUsageTracker(appContext).todayAutoCalls()
+            val usageUpdate = com.nazuna.nightbook.review.ApiUsageTracker.updates.collectAsState().value
+            val todayAuto = remember(permissionRefreshTick, dailyAutoLimit, budgetGuardEnabled, usageUpdate) {
+                com.nazuna.nightbook.review.ApiUsageTracker(appContext).todayAutoSuccessfulCalls()
             }
-            val pauseReason = remember(permissionRefreshTick, dailyAutoLimit, budgetGuardEnabled) {
+            val pauseReason = remember(permissionRefreshTick, dailyAutoLimit, budgetGuardEnabled, usageUpdate) {
                 SummaryScheduler.autoPauseReason(appContext, prefs)
             }
             NightCard(Modifier.fillMaxWidth()) {
@@ -1230,24 +1231,26 @@ internal fun SettingsScreen(
                         onCheckedChange = {
                             budgetGuardEnabled = it
                             prefs.autoAiBudgetGuardEnabled = it
-                            onNotify(if (it) "已开启预算硬熔断保护。" else "已关闭预算硬熔断保护。")
+                            SummaryScheduler.scheduleNext(appContext)
+                            onNotify(if (it) "已开启预算硬熔断保护。" else "已关闭预算硬熔断保护，已重排定时复盘。")
                         },
                     )
                 }
                 Spacer(Modifier.height(8.dp))
-                Text("每日后台自动调用上限", color = NightInk.text, style = MaterialTheme.typography.bodySmall)
+                Text("每日后台自动调用上限（按有效调用计）", color = NightInk.text, style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(4.dp))
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    listOf(0 to "不限", 6 to "6 次/天", 8 to "8 次/天（推荐）", 12 to "12 次/天").forEach { (value, label) ->
+                    listOf(0 to "不限", 12 to "12 次/天", 24 to "24 次/天（推荐）", 40 to "40 次/天").forEach { (value, label) ->
                         FilterChip(
                             selected = dailyAutoLimit == value,
                             onClick = {
                                 dailyAutoLimit = value
                                 prefs.dailyAutoCallLimit = value
-                                onNotify("每日后台调用上限已设为：$label")
+                                SummaryScheduler.scheduleNext(appContext)
+                                onNotify("每日后台调用上限已设为：$label，已重排定时复盘。")
                             },
                             label = { Text(label) },
                         )
@@ -1271,8 +1274,8 @@ internal fun SettingsScreen(
                 SummaryScheduler.scheduleNext(appContext)
                 onNotify("已保存总结计划")
             }, onCatchUp = {
-                com.nazuna.nightbook.service.NightWatchService.startAutoSummary(appContext)
-                onNotify("正在处理到期窗口")
+                com.nazuna.nightbook.service.NightWatchService.startAutoSummary(appContext, manualCatchUp = true)
+                onNotify("正在手动补跑到期与失败窗口（结果见调度日志）")
             })
         }
         item(key = "settings-review-sources") {
@@ -1566,7 +1569,7 @@ internal fun SettingsScreen(
     fun LazyListScope.dataSettings() {
         item(key = "settings-version") {
             val version = remember(context) {
-                context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.6.1"
+                context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.6.2"
             }
             val databaseStatus by produceState("正在检查数据库…", database) {
                 value = try {
