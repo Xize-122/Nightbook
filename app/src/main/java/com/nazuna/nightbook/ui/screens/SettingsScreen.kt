@@ -250,12 +250,13 @@ internal fun SettingsScreen(
     var fetchedModels by remember { mutableStateOf<List<String>>(emptyList()) }
     var fetchedSelected by remember { mutableStateOf<Set<String>>(emptySet()) }
     var balanceBusy by remember { mutableStateOf(false) }
-    var displayBalance by remember { mutableStateOf(prefs.lastKnownBalance.takeIf { it > 0.0 }) }
+    var displayBalance by remember { mutableStateOf(prefs.lastKnownBalance.takeIf { it >= 0.0 }) }
     var budgetText by rememberSaveable {
         mutableStateOf(String.format(Locale.US, "%.2f", prefs.monthlyBudgetYuan))
     }
     var budgetGuardEnabled by remember { mutableStateOf(prefs.autoAiBudgetGuardEnabled) }
     var dailyAutoLimit by remember { mutableIntStateOf(prefs.dailyAutoCallLimit) }
+    var billingRevision by remember { mutableIntStateOf(0) }
     var tokenInput by remember { mutableLongStateOf(prefs.monthlyInputTokens) }
     var tokenOutput by remember { mutableLongStateOf(prefs.monthlyOutputTokens) }
     var customQuotes by rememberSaveable { mutableStateOf(prefs.userCustomQuotes) }
@@ -349,6 +350,8 @@ internal fun SettingsScreen(
         baseUrl = prefs.apiBaseUrl
         modelPool = prefs.modelPool
         activeModelId = prefs.activeModelId
+        billingRevision++
+        SummaryScheduler.scheduleNext(appContext)
         onNotify(context.getString(R.string.settings_config_saved))
     }
 
@@ -439,6 +442,8 @@ internal fun SettingsScreen(
                 displayBalance = balance
                 tokenInput = prefs.monthlyInputTokens
                 tokenOutput = prefs.monthlyOutputTokens
+                billingRevision++
+                SummaryScheduler.scheduleNext(appContext)
                 onNotify(
                     context.getString(
                         R.string.settings_balance_refreshed,
@@ -461,12 +466,14 @@ internal fun SettingsScreen(
             return
         }
         prefs.monthlyBudgetYuan = budget
+        billingRevision++
+        SummaryScheduler.scheduleNext(appContext)
         onNotify(context.getString(R.string.settings_budget_saved))
     }
 
     fun calibrateBalance() {
         val balance = displayBalance ?: prefs.lastKnownBalance
-        if (balance <= 0.0) {
+        if (balance < 0.0) {
             onNotify(context.getString(R.string.settings_balance_refresh_first))
             return
         }
@@ -474,6 +481,8 @@ internal fun SettingsScreen(
         prefs.monthlyBudget80Alerted = false
         prefs.monthlyBudget100Alerted = false
         displayBalance = balance
+        billingRevision++
+        SummaryScheduler.scheduleNext(appContext)
         onNotify(context.getString(R.string.settings_balance_calibrated))
     }
 
@@ -819,7 +828,11 @@ internal fun SettingsScreen(
                             scope.launch {
                                 aiFilterRunning = true
                                 try {
-                                    val result = AiMessageFilter.screenPending(context, maxBatches = 4)
+                                    val result = AiMessageFilter.screenPending(
+                                        context,
+                                        maxBatches = 4,
+                                        usageSource = com.nazuna.nightbook.review.ApiUsageSource.MANUAL_REVIEW,
+                                    )
                                     when {
                                     result.disabled -> onNotify(
                                         context.getString(R.string.settings_ai_filter_disabled_hint),
@@ -1087,7 +1100,7 @@ internal fun SettingsScreen(
         item(key = "settings-billing") {
             val startBalance = prefs.monthStartBalance
             val lastBalance = displayBalance ?: prefs.lastKnownBalance
-            val spent = if (startBalance > 0.0 && lastBalance > 0.0) {
+            val spent = if (startBalance > 0.0 && lastBalance >= 0.0) {
                 (startBalance - lastBalance).coerceAtLeast(0.0)
             } else {
                 0.0
@@ -1103,7 +1116,7 @@ internal fun SettingsScreen(
                             style = MaterialTheme.typography.titleSmall,
                         )
                         Text(
-                            text = if (lastBalance > 0.0) {
+                            text = if (lastBalance >= 0.0) {
                                 stringResource(
                                     R.string.settings_balance_amount,
                                     String.format(Locale.US, "%.2f", lastBalance),
@@ -1187,14 +1200,14 @@ internal fun SettingsScreen(
         }
         item(key = "settings-auto-guard") {
             val usageUpdate = com.nazuna.nightbook.review.ApiUsageTracker.updates.collectAsState().value
-            val todayAuto = remember(permissionRefreshTick, dailyAutoLimit, budgetGuardEnabled, usageUpdate) {
+            val todayAuto = remember(permissionRefreshTick, dailyAutoLimit, budgetGuardEnabled, billingRevision, usageUpdate) {
                 com.nazuna.nightbook.review.ApiUsageTracker(appContext).todayAutoSuccessfulCalls()
             }
-            val pauseReason = remember(permissionRefreshTick, dailyAutoLimit, budgetGuardEnabled, usageUpdate) {
+            val pauseReason = remember(permissionRefreshTick, dailyAutoLimit, budgetGuardEnabled, billingRevision, usageUpdate) {
                 SummaryScheduler.autoPauseReason(appContext, prefs)
             }
             NightCard(Modifier.fillMaxWidth()) {
-                val spentYuan = if (prefs.monthStartBalance > 0.0 && prefs.lastKnownBalance > 0.0) {
+                val spentYuan = if (prefs.monthStartBalance > 0.0 && prefs.lastKnownBalance >= 0.0) {
                     (prefs.monthStartBalance - prefs.lastKnownBalance).coerceAtLeast(0.0)
                 } else 0.0
                 val bloodSummary = com.nazuna.nightbook.review.BloodBankVoice.statusSummary(

@@ -951,21 +951,30 @@ class MainActivity : ComponentActivity() {
         if (reviewCatchUpRunning) return
         reviewCatchUpRunning = true
         lifecycleScope.launch {
-            val result = try {
-                ReviewScheduler.runManual(applicationContext)
+            val message = try {
+                val catchUp = SummaryScheduler.runDueWithResult(applicationContext, manualCatchUp = true)
+                when {
+                    catchUp.actionableCount > 0 && catchUp.failures == 0 ->
+                        getString(R.string.review_retry_success)
+                    catchUp.actionableCount > 0 ->
+                        getString(
+                            R.string.review_retry_failed,
+                            catchUp.lastFailureReason.ifBlank { getString(R.string.review_retry_unknown_reason) },
+                        )
+                    else -> when (val result = ReviewScheduler.runManual(applicationContext)) {
+                        ReviewRunResult.Success -> getString(R.string.review_retry_success)
+                        ReviewRunResult.Busy -> getString(R.string.review_retry_busy)
+                        is ReviewRunResult.Failure -> getString(R.string.review_retry_failed, result.reason)
+                    }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 Log.e(TAG, "Manual review retry crashed", error)
-                ReviewRunResult.Failure(getString(R.string.review_retry_unknown_reason))
+                getString(R.string.review_retry_failed, getString(R.string.review_retry_unknown_reason))
             }
             reviewCatchUpRunning = false
             refreshReviewState()
-            val message = when (result) {
-                ReviewRunResult.Success -> getString(R.string.review_retry_success)
-                ReviewRunResult.Busy -> getString(R.string.review_retry_busy)
-                is ReviewRunResult.Failure -> getString(R.string.review_retry_failed, result.reason)
-            }
             showNotice(message)
         }
     }

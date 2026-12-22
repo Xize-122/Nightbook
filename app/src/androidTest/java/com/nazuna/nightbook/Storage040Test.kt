@@ -31,7 +31,7 @@ class Storage040Test {
     val helper = MigrationTestHelper(InstrumentationRegistry.getInstrumentation(), NightbookDatabase::class.java)
 
     @Test fun allPreviousSchemasMigrateAndPreserveRows() {
-        for (version in 1..5) {
+        for (version in 1..9) {
             val name = "migration-$version"
             context.deleteDatabase(name)
             helper.createDatabase(name, version).use { db ->
@@ -40,28 +40,41 @@ class Storage040Test {
                 db.execSQL("INSERT INTO todos(id,title,domain,status,date) VALUES (3,'旧任务','LIFE','DONE','$date')")
                 db.execSQL("INSERT INTO notif_logs(id,packageName,appName,content,timestamp) VALUES (1,'test.example','测试','已脱敏',99)")
             }
-            helper.runMigrationsAndValidate(name, 6, true, NightbookDatabase.MIGRATION_1_2,
-                NightbookDatabase.MIGRATION_2_3, NightbookDatabase.MIGRATION_3_4,
-                NightbookDatabase.MIGRATION_4_5, NightbookDatabase.MIGRATION_5_6).use { db ->
-                db.query("SELECT amount,note,purpose,personalCents FROM transactions WHERE id=9").use {
+            helper.runMigrationsAndValidate(
+                name, 10, true,
+                NightbookDatabase.MIGRATION_1_2,
+                NightbookDatabase.MIGRATION_2_3,
+                NightbookDatabase.MIGRATION_3_4,
+                NightbookDatabase.MIGRATION_4_5,
+                NightbookDatabase.MIGRATION_5_6,
+                NightbookDatabase.MIGRATION_6_7,
+                NightbookDatabase.MIGRATION_7_8,
+                NightbookDatabase.MIGRATION_8_9,
+                NightbookDatabase.MIGRATION_9_10,
+            ).use { db ->
+                db.query("SELECT amount,note,purpose,personalCents,itemTitle FROM transactions WHERE id=9").use {
                     assertTrue(it.moveToFirst())
                     assertEquals(120.0, it.getDouble(0), 0.0)
                     assertEquals("", it.getString(1))
                     assertEquals("PERSONAL", it.getString(2))
                     assertTrue(it.isNull(3))
+                    assertEquals("", it.getString(4))
                 }
-                db.query("SELECT status, completedAt, parentId, similarityNote FROM todos WHERE id=3").use {
+                db.query("SELECT status, completedAt, parentId, similarityNote, deferCount FROM todos WHERE id=3").use {
                     assertTrue(it.moveToFirst())
                     assertEquals("DONE", it.getString(0))
                     assertTrue(it.isNull(1))
                     assertTrue(it.isNull(2))
                     assertTrue(it.isNull(3))
+                    assertEquals(0, it.getInt(4))
                 }
                 db.query("SELECT content,excludedUntil FROM notif_logs WHERE id=1").use {
                     assertTrue(it.moveToFirst())
                     assertEquals("已脱敏", it.getString(0))
                     assertTrue(it.isNull(1))
                 }
+                db.query("SELECT COUNT(*) FROM dual_profile_entries").use { assertTrue(it.moveToFirst()) }
+                db.query("SELECT COUNT(*) FROM night_bgm_logs").use { assertTrue(it.moveToFirst()) }
             }
         }
     }
@@ -242,7 +255,7 @@ class Storage040Test {
             val first = dao.insertNotifLog(notification(999).copy(content = "bring the blue folder on Friday"))
             val second = dao.insertNotifLog(notification(998).copy(content = "small talk ".repeat(100) + "bring the blue folder on Monday"))
             val expected = mapOf(first to "Friday", second to "Monday")
-            val result = AiMessageFilter.evaluatePending(db, "synthetic-model", 8, 995, 1_000, now) { batch ->
+            val result = AiMessageFilter.evaluatePending(db, "synthetic-model", 8, 0, 1_000, now) { batch ->
                 batch.associate { part ->
                     val action = expected[part.id / 1_000_000]?.takeIf { it in part.body }
                     part.id to if (action == null) {
@@ -257,7 +270,7 @@ class Storage040Test {
             assertEquals(0, missingFacts)
             assertEquals(100, result.deleted)
             assertEquals(0, result.skipped)
-            assertTrue(result.modelCalls in 6..7)
+            assertTrue(result.modelCalls in 4..6)
             android.util.Log.i("NightbookRegression", "fixture=104 important=4 false_exclusions=$falseExclusions " +
                 "expected_remote_facts=2 missed_facts=$missingFacts model_calls=${result.modelCalls}")
         }

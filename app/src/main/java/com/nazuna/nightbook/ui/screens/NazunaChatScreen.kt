@@ -90,6 +90,7 @@ import com.nazuna.nightbook.ui.rememberLocalClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -245,13 +246,15 @@ internal fun NazunaChatScreen(
                     attachedImageBase64 = imageData,
                     onMood = { mood ->
                         scope.launch(Dispatchers.Main.immediate) {
-                            liveMood = mood
+                            if (activeStreamJob?.isActive == true) liveMood = mood
                         }
                     },
                     onDelta = { content, reasoning ->
                         scope.launch(Dispatchers.Main.immediate) {
-                            streamingContent = content
-                            streamingReasoning = reasoning
+                            if (activeStreamJob?.isActive == true) {
+                                streamingContent = content
+                                streamingReasoning = reasoning
+                            }
                         }
                     },
                 )
@@ -290,7 +293,7 @@ internal fun NazunaChatScreen(
                         timestamp = System.currentTimeMillis(),
                     )
                     val savedId = runCatching {
-                        withContext(Dispatchers.IO) { dao.insertChatMessage(partial) }
+                        withContext(NonCancellable + Dispatchers.IO) { dao.insertChatMessage(partial) }
                     }.getOrNull()
                     if (selectedDate == requestDate) messages = messages + partial.copy(id = savedId ?: 0L)
                 }

@@ -1,5 +1,13 @@
 # 更新记录
 
+## 0.6.3
+
+- **全链路代码回溯与 16 项核心健壮性修复（方案 A 滚动 24 小时无盲区）**：
+  - **消除 `23:00–24:00` 永久时间盲区与晚间新消息“零筛选”问题**：非 `24:00` 的全天复盘窗口改为连续滚动 24 小时 `[前日 dailyAt, 当日 dailyAt)`（手动全天复盘同步对齐），彻底消除每日最后一小时黑洞；全天复盘改为通过 `uncoveredTimeRanges` 仅筛选未被阶段复盘覆盖的子区间并按最新消息优先（`ORDER BY timestamp DESC, id DESC`）；`AiMessageFilter` 将 0-Token 本地过滤与 AI 调用次数解耦、未送审记录不再误记 `RETRY` 退避，单批收敛至 `25` 条并搭配 `max_tokens = 3,600` 消除标准模型满批截断；双周复盘补齐 `parseBiweeklySettlement` 截断挽救与印象档案保底。
+  - **全面堵住 AI 额度、思考上限与兼容重试漏洞**：推理过程耗尽输出额度时改为如实记账并触发余额刷新（兼容 `input_tokens`/`output_tokens`）；非流式与 SSE 流式对话支持多步独立 HTTP 400 兼容降级（`max_completion_tokens`、`max_tokens`、`temperature`），并排除 `deepseek-v4-flash` / `gemini-2.5-flash` 误放大；修复设置页手动「立即筛选」误扣 `AUTO_REVIEW` 配额、余额真归零（`0.00`）导致预算熔断反失效及修改预算/校准余额/切换端点后未即时解除 6 小时冻结的问题；`SummaryScheduler` 逐窗口复查配额并封顶 `summarizeNotifications` 自动摘要调用次数；首页失败横幅改为优先补跑到期/失败定时窗口。
+  - **数据落库、边界体验与回归测试加固**：修复彻夜对话手动停止生成时因缺少 `NonCancellable` 导致半截回复未落库、凌晨 `00:00–06:00` 阶段复盘选「今早起」区间倒置、逾期未回款与 `Ledger.receivable` 口径冲突（补齐 `REFUND`）、情绪消费文案按真实跨度区分“近期/近四周”、每日复盘 0-Token 刷新 `monthly_stats` 及错过周日后 3 天内自动补结算双周；同步修复陪睡屋白名单外工作应用漏拦、纯标题验证码漏判、过期失败日志滞留与待报销/退款默认 0 个人承担提示；更新 `Storage040Test` 至 Room `v1..v9 → v10` 全迁移并新增 `Version063Test`（总计 62 项 JVM 单元测试全部通过）。
+- `versionCode` 升至 27，`versionName` 升至 `0.6.3`，Room 保持 v10，沿用同一 Debug 签名可直接覆盖升级 `v0.5.0`–`v0.6.2`。
+
 ## 0.6.2
 
 - **彻底修复定时自动复盘（显式闹钟唤醒后）无法生成的多重根因**：

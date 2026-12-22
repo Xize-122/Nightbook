@@ -71,6 +71,7 @@ import com.nazuna.nightbook.ui.ThoughtDisclosure
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -83,6 +84,17 @@ private const val PHASE_MORNING = 1
 private const val PHASE_TODAY = 2
 private const val PHASE_CUSTOM = 3
 private val PHASE_INPUT_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US)
+
+/**
+ * Resolves the "since morning (06:00)" start bound so late-night runs during 00:00-06:00
+ * anchor to yesterday's 06:00 instead of producing an inverted future start time.
+ */
+internal fun resolveMorningStartMillis(nowMillis: Long, zone: ZoneId): Long {
+    val nowZoned = Instant.ofEpochMilli(nowMillis).atZone(zone)
+    val todaySix = nowZoned.toLocalDate().atTime(6, 0).atZone(zone).toInstant().toEpochMilli()
+    return if (nowMillis > todaySix) todaySix
+    else nowZoned.toLocalDate().minusDays(1).atTime(6, 0).atZone(zone).toInstant().toEpochMilli()
+}
 
 /**
  * A full-height glass sheet used both by the notification action and the records/manual entry.
@@ -144,8 +156,7 @@ internal fun PhasedReviewSheet(
         val end = System.currentTimeMillis()
         val start = when (rangeMode) {
             PHASE_LAST_2H -> end - 2L * 60L * 60L * 1_000L
-            PHASE_MORNING -> LocalDate.now().atTime(6, 0)
-                .atZone(zone).toInstant().toEpochMilli()
+            PHASE_MORNING -> resolveMorningStartMillis(end, zone)
             PHASE_TODAY -> LocalDate.now().atStartOfDay(zone).toInstant().toEpochMilli()
             else -> {
                 val parsedStart = runCatching { LocalDateTime.parse(customStart, PHASE_INPUT_FORMAT) }

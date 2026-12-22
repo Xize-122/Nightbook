@@ -34,6 +34,13 @@ data class SummaryScheduleHealth(val exactAlarmsAllowed: Boolean, val batteryOpt
     val healthy: Boolean get() = exactAlarmsAllowed && batteryOptimizationIgnored
 }
 
+data class CatchUpOutcome(
+    val actionableCount: Int,
+    val saved: Int,
+    val failures: Int,
+    val lastFailureReason: String = "",
+)
+
 object SummaryScheduler {
     const val ACTION_RUN_SUMMARY = "com.nazuna.nightbook.action.RUN_AUTO_SUMMARY"
     internal const val EARLY_TRIGGER_TOLERANCE_MS = 30_000L
@@ -58,7 +65,7 @@ object SummaryScheduler {
         todayAutoFailures: Int,
     ): String? {
         if (budgetGuardEnabled && isDeepSeek && monthlyBudgetYuan > 0.0 &&
-            monthStartBalance > 0.0 && lastKnownBalance > 0.0
+            monthStartBalance > 0.0 && lastKnownBalance >= 0.0
         ) {
             val spent = (monthStartBalance - lastKnownBalance).coerceAtLeast(0.0)
             if (spent >= monthlyBudgetYuan) {
@@ -250,7 +257,15 @@ object SummaryScheduler {
         context: Context,
         traceId: Long? = null,
         manualCatchUp: Boolean = false,
-    ): Unit = runMutex.withLock {
+    ) {
+        runDueWithResult(context, traceId, manualCatchUp)
+    }
+
+    suspend fun runDueWithResult(
+        context: Context,
+        traceId: Long? = null,
+        manualCatchUp: Boolean = false,
+    ): CatchUpOutcome = runMutex.withLock {
         val app = context.applicationContext
         val prefs = AppPrefs(app)
         val plan = prefs.summaryPlan
@@ -271,6 +286,7 @@ object SummaryScheduler {
                 val state = item.savedRow?.state
                 state !in terminalStates || (manualCatchUp && state == "FAILED_STOPPED")
             }
+            val actionableCount = actionable.size
             if (due.isEmpty()) {
                 trace.outcome(effectiveTraceId, "NO_DUE_WINDOWS")
                 if (manualCatchUp) {
@@ -284,11 +300,12 @@ object SummaryScheduler {
             } else if (!manualCatchUp) {
                 autoPauseReason(app, prefs)?.let { pauseReason ->
                     trace.outcome(effectiveTraceId, pauseReason)
-                    return@withLock
+                    return@withLock CatchUpOutcome(actionableCount, 0, 0, pauseReason)
                 }
             }
+            var pausedMidRun = false
             for ((end, group) in due.groupBy { it.window.end }) {
-                if (prefs.summaryPlan != plan || zone != ZoneId.systemDefault()) break
+                if (pausedMidRun || prefs.summaryPlan != plan || zone != ZoneId.systemDefault()) break
                 val untilEnd = end.toEpochMilli() - System.currentTimeMillis()
                 if (untilEnd in 1..EARLY_TRIGGER_TOLERANCE_MS) delay(untilEnd)
                 if (end.toEpochMilli() > System.currentTimeMillis() ||
@@ -327,6 +344,15 @@ object SummaryScheduler {
                         groupTerminal = false
                         trace.outcome(effectiveTraceId, "${window.id} · RETRY_WAIT")
                         continue
+                    }
+                    if (!manualCatchUp && !expired) {
+                        val pauseReason = autoPauseReason(app, prefs)
+                        if (pauseReason != null) {
+                            groupTerminal = false
+                            pausedMidRun = true
+                            trace.outcome(effectiveTraceId, "${window.id} · $pauseReason")
+                            break
+                        }
                     }
                     try {
                         if (expired) {
@@ -388,12 +414,16 @@ object SummaryScheduler {
                 if (!groupTerminal && end.toEpochMilli() > cursor) contiguous = false
                 if (contiguous && zone == ZoneId.systemDefault()) prefs.advanceSummaryCursor(plan, end.toEpochMilli())
             }
+            if (manualCatchUp && actionableCount > 0 && failures == 0) {
+                prefs.markReviewSucceeded(maxOf(prefs.lastAutoSummaryMillis, System.currentTimeMillis()))
+            }
             if (saved > 0) {
                 NazunaNotifier.refresh(app, NazunaStatus.AutoSummary("已保存 ${saved} 份总结，可在漫游笔记查看。"))
             } else if (manualCatchUp && failures > 0) {
                 val hint = lastFailureReason.ifBlank { "请打开夜行契约 → 复盘与调度查看详情。" }
                 NazunaNotifier.refresh(app, NazunaStatus.AutoSummary("补跑失败：$hint"))
             }
+            CatchUpOutcome(actionableCount, saved, failures, lastFailureReason)
         } finally {
             withContext(NonCancellable) { scheduleAlarm(app, traceId = effectiveTraceId) }
         }
@@ -421,7 +451,7 @@ object SummaryScheduler {
         val end = row.endMillis
         AiMessageFilter.screenPending(
             context = app,
-            maxBatches = if (manualCatchUp) 2 else 1,
+            maxBatches = if (manualCatchUp) 3 else 2,
             start = start,
             end = end,
             enforceAutoGuard = !manualCatchUp,

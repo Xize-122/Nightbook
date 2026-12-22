@@ -25,7 +25,8 @@ data class MessageFilterResult(
 )
 
 object AiMessageFilter {
-    internal const val BATCH_SIZE = 45
+    internal const val BATCH_SIZE = 25
+    private const val DB_FETCH_SIZE = 60
     private const val RECOVERY_MILLIS = 48 * 60 * 60 * 1000L
     private const val RULE_VERSION = 3
     private val mutex = Mutex()
@@ -117,10 +118,11 @@ object AiMessageFilter {
         var excluded = 0
         var skipped = 0
         var calls = 0
-        val callLimit = maxBatches * 2
+        val callLimit = maxOf(0, maxBatches)
+        val maxIterations = maxOf(maxBatches * 8, 16)
         var failureText: String? = null
-        for (batch in 0 until maxBatches) {
-            val logs = dao.unscreenedNotifLogs(BATCH_SIZE, now, start, end)
+        for (iteration in 0 until maxIterations) {
+            val logs = dao.unscreenedNotifLogs(DB_FETCH_SIZE, now, start, end)
             if (logs.isEmpty()) break
 
             val localProtectedIds = logs.filter(::protected).mapTo(hashSetOf()) { it.id }
@@ -158,9 +160,15 @@ object AiMessageFilter {
                 val ids = parts[row.id].orEmpty().mapTo(mutableSetOf()) { it.id }
                 verdicts.putAll(parseNotificationAssessments(JSONObject().put("assessments", results), ids))
             }
+            val attemptedSegmentIds = HashSet<Long>()
+            var hitCallLimit = false
             for (segments in parts.values.flatten().filterNot { it.id in verdicts }.chunked(BATCH_SIZE)) {
-                if (calls >= callLimit) break
+                if (calls >= callLimit) {
+                    hitCallLimit = true
+                    break
+                }
                 calls++
+                segments.forEach { attemptedSegmentIds += it.id }
                 try {
                     verdicts.putAll(assess(segments))
                 } catch (cancelled: CancellationException) {
@@ -170,14 +178,21 @@ object AiMessageFilter {
                     Log.w("AiMessageFilter", "Notification assessment failed", failure)
                 }
             }
+            var updatedInPass = 0
             db.withTransaction {
                 for (row in logs) {
                     val isProtected = row.id in localProtectedIds
                     val noiseReason = localNoiseReasons[row.id]
                     val repId = rowToRepId[row.id] ?: row.id
                     val expected = if (isProtected || noiseReason != null) emptyList() else parts[repId].orEmpty()
+                    if (!isProtected && noiseReason == null &&
+                        expected.none { it.id in attemptedSegmentIds || it.id in verdicts }
+                    ) {
+                        continue
+                    }
                     val results = expected.mapNotNull { segment -> verdicts[segment.id]?.let { segment.id to it } }
                     val complete = isProtected || noiseReason != null || results.size == expected.size
+                    val deferredByCap = !complete && expected.any { it.id !in verdicts && it.id !in attemptedSegmentIds }
                     val drop = noiseReason != null || (!isProtected && complete && results.isNotEmpty() && results.all { it.second.canExclude })
                     val previousAttempts = row.assessment?.let { runCatching { JSONObject(it).optInt("attempts") }.getOrDefault(0) } ?: 0
                     val modelLabel = when {
@@ -194,21 +209,30 @@ object AiMessageFilter {
                         .put("rules", RULE_VERSION)
                         .put("model", modelLabel)
                         .put("state", if (!complete) "RETRY" else if (drop) "EXCLUDED" else "KEPT")
-                        .put("attempts", if (complete) 0 else previousAttempts + 1)
+                        .put("attempts", when {
+                            complete -> 0
+                            deferredByCap -> previousAttempts
+                            else -> previousAttempts + 1
+                        })
                         .put("reason", reasonText)
                         .put("results", JSONArray(results.map { (id, result) ->
                             JSONObject().put("id", id).put("category", result.category).put("delete", result.exclude)
                                 .put("confidence", result.confidence).put("reason", result.reason)
                                 .put("facts", JSONArray(result.facts)).put("actions", JSONArray(result.actions))
                         })).toString()
-                    val retry = if (complete) null else now + (60_000L shl previousAttempts.coerceIn(0, 8))
+                    val retry = when {
+                        complete || deferredByCap -> null
+                        else -> now + (60_000L shl previousAttempts.coerceIn(0, 8))
+                    }
                     if (dao.updateNotifLog(row.copy(aiScreened = complete, assessment = assessment,
                             retryAt = retry, excludedUntil = if (drop) now + RECOVERY_MILLIS else null)) == 1
                     ) {
-                        if (drop) excluded++ else if (complete) kept++ else skipped++
+                        updatedInPass++
+                        if (drop) excluded++ else if (complete) kept++ else if (!deferredByCap) skipped++
                     }
                 }
             }
+            if (hitCallLimit || updatedInPass == 0 || logs.size < DB_FETCH_SIZE) break
         }
         dao.cleanupOldNotifLogs(now)
         return MessageFilterResult(kept + excluded, excluded, kept, skipped, error = failureText, modelCalls = calls)

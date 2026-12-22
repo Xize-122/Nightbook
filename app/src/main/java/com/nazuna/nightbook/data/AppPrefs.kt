@@ -580,8 +580,11 @@ class AppPrefs(context: Context) {
         set(value) = writeDouble(KEY_MONTH_START_BALANCE, value)
 
     var lastKnownBalance: Double
-        get() = readDouble(KEY_LAST_KNOWN_BALANCE, 0.0)
+        get() = readDouble(KEY_LAST_KNOWN_BALANCE, -1.0)
         set(value) = writeDouble(KEY_LAST_KNOWN_BALANCE, value)
+
+    val hasKnownBalance: Boolean
+        get() = lastKnownBalance >= 0.0
 
     var monthlyInputTokens: Long
         get() = store.getLong(KEY_MONTHLY_INPUT_TOKENS, 0L).coerceAtLeast(0L)

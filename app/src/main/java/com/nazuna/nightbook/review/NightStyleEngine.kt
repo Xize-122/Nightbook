@@ -348,12 +348,11 @@ object NightLedgerInsights {
         var openCents = 0L
         var maxDays = 0
         confirmed.filter {
-            it.type == "EXPENSE" && it.purpose in setOf("SPLIT", "REIMBURSEMENT") &&
+            it.type == "EXPENSE" && it.purpose in setOf("SPLIT", "REIMBURSEMENT", "REFUND") &&
                 nowMillis - it.timestamp >= SEVEN_DAYS_MILLIS
         }.forEach { tx ->
-            val totalCents = Ledger.cents(tx.amount)
-            val personalCents = (tx.personalCents ?: 0L).coerceIn(0L, totalCents)
-            val receivable = (totalCents - personalCents).coerceAtLeast(0L)
+            val receivable = Ledger.receivable(tx)
+            if (receivable <= 0L) return@forEach
             val recovered = settledByParent[tx.id] ?: 0L
             val remaining = (receivable - recovered).coerceAtLeast(0L)
             if (remaining > 0L) {
@@ -407,11 +406,14 @@ object NightLedgerInsights {
             }
         }
         if (matchedDays.size < 3) return null
+        val minNotifTs = notifs.minOf { it.timestamp }
+        val maxNotifTs = notifs.maxOf { it.timestamp }
+        val windowLabel = if (maxNotifTs - minNotifTs >= 10L * 24L * 60L * 60L * 1000L) "近四周" else "近期"
         val formattedSpend = String.format(Locale.US, "%.0f", matchedSpend)
         return EmotionalSpendingInsight(
             matchedDays = matchedDays.size,
             totalNightSpendYuan = matchedSpend,
-            headline = "近四周有 ${matchedDays.size} 个晚上，刚收到工作消息不到两小时就花了钱（共约 ¥$formattedSpend）——别用啤酒基金替白天消气。",
+            headline = "${windowLabel}有 ${matchedDays.size} 个晚上，刚收到工作消息不到两小时就花了钱（共约 ¥$formattedSpend）——别用啤酒基金替白天消气。",
         )
     }
 }

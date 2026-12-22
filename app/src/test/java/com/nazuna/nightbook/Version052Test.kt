@@ -25,7 +25,8 @@ class Version052Test {
         assertEquals(3, windows.size)
         assertEquals(listOf("FIXED", "FIXED", "DAILY"), windows.map { it.kind })
         assertEquals(listOf(12, 18, 23), windows.map { it.end.atZone(zone).hour })
-        assertEquals(listOf(0, 12, 0), windows.map { it.start.atZone(zone).hour })
+        assertEquals(listOf(0, 12, 23), windows.map { it.start.atZone(zone).hour })
+        assertEquals(date.minusDays(1), windows.last().start.atZone(zone).toLocalDate())
     }
 
     @Test
@@ -39,7 +40,7 @@ class Version052Test {
         assertNotNull(AiMessageFilter.localNoiseReason(casual))
         assertNotNull(AiMessageFilter.localNoiseReason(system))
         assertNull(AiMessageFilter.localNoiseReason(work))
-        assertEquals(45, AiMessageFilter.BATCH_SIZE)
+        assertEquals(25, AiMessageFilter.BATCH_SIZE)
     }
 
     @Test

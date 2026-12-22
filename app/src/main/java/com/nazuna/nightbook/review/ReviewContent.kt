@@ -61,6 +61,43 @@ internal fun filterUncoveredNotifications(
     }
 }
 
+/**
+ * Computes sorted, non-overlapping half-open sub-intervals within [windowStart, windowEnd)
+ * not covered by any saved stage review range.
+ */
+internal fun uncoveredTimeRanges(
+    windowStart: Long,
+    windowEnd: Long,
+    coveredRanges: List<Pair<Long, Long>>,
+): List<Pair<Long, Long>> {
+    if (windowEnd <= windowStart) return emptyList()
+    val clamped = coveredRanges
+        .mapNotNull { (s, e) ->
+            val start = maxOf(s, windowStart)
+            val end = minOf(e, windowEnd)
+            if (end > start) start to end else null
+        }
+        .sortedBy { it.first }
+    if (clamped.isEmpty()) return listOf(windowStart to windowEnd)
+    val merged = ArrayList<Pair<Long, Long>>(clamped.size)
+    for (range in clamped) {
+        val last = merged.lastOrNull()
+        if (last == null || range.first > last.second) {
+            merged += range
+        } else if (range.second > last.second) {
+            merged[merged.lastIndex] = last.first to range.second
+        }
+    }
+    val result = ArrayList<Pair<Long, Long>>()
+    var cursor = windowStart
+    for ((s, e) in merged) {
+        if (s > cursor) result += cursor to s
+        if (e > cursor) cursor = e
+    }
+    if (cursor < windowEnd) result += cursor to windowEnd
+    return result
+}
+
 internal fun selectReviewNotifications(rows: List<NotifLogEntity>): ReviewNotificationSelection {
     val candidates = rows.mapNotNull { row ->
         val title = row.title.compact()

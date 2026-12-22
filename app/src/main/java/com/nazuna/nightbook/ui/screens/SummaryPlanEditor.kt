@@ -82,7 +82,7 @@ internal fun SummaryPlanEditor(plan: SummaryPlan, last: Long, onSave: (SummaryPl
             PlanField(until, "运行结束 HH:mm（可跨午夜）") { until = it }
             Text("开始与结束相同时运行 24 小时。跨午夜时按开始当天的星期计算。", color = NightInk.muted)
         }
-        if (daily) PlanField(dailyAt, "全天总结时刻（24:00 为完整日）") { dailyAt = it }
+        if (daily) PlanField(dailyAt, "全天总结时刻（23:00 为滚动24h，24:00 为自然日）") { dailyAt = it }
         Text("接下来三次", color = NightInk.text)
         draft?.next(Instant.now(), zone)?.forEach { group ->
             val kinds = group.joinToString("、") {

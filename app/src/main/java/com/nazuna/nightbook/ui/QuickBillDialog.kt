@@ -161,9 +161,12 @@ internal fun QuickBillDialog(
         when {
             type != "EXPENSE" || purpose == "PERSONAL" -> null
             purpose == "SPLIT" -> customPersonal ?: shares.toIntOrNull()?.takeIf { it in 2..999 }?.let { Ledger.share(cents, it) }
+            personalAmount.isBlank() -> 0L
             else -> customPersonal
         }
     }
+    val invalidPersonalInput = type == "EXPENSE" && purpose != "PERSONAL" &&
+        personalAmount.isNotBlank() && customPersonal == null
     val canSave = total != null && total > 0 && !saving && (dateTime.isBlank() || timestamp != null) &&
         (type != "EXPENSE" || purpose == "PERSONAL" || personal != null) &&
         (receipt == null || mergeId != null) &&
@@ -443,10 +446,17 @@ internal fun QuickBillDialog(
                             OutlinedTextField(
                                 value = personalAmount,
                                 onValueChange = { personalAmount = it },
-                                label = { Text("个人承担金额") },
+                                label = { Text("个人承担金额（留空默认 0 元全额待收）") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        if (invalidPersonalInput) {
+                            Text(
+                                text = "个人承担金额需在 0 至总金额之间",
+                                color = NightInk.warning,
+                                style = MaterialTheme.typography.labelSmall,
                             )
                         }
                         if (personal != null) {

@@ -98,11 +98,13 @@ object NotificationParser {
         appName: String,
     ): Analysis {
         val redaction = redactSensitive(content, title)
+        val titleRedaction = redactSensitive(title, content)
+        val hasCode = redaction.hasVerificationCode || titleRedaction.hasVerificationCode
         val payment = parsePayment(content, title, packageName, appName)
         return Analysis(
             redactedContent = redaction.text,
-            hasVerificationCode = redaction.hasVerificationCode,
-            isVerificationOnly = redaction.hasVerificationCode && payment == null,
+            hasVerificationCode = hasCode,
+            isVerificationOnly = hasCode && payment == null,
             payment = payment,
         )
     }

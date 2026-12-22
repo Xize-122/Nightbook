@@ -52,7 +52,7 @@ abstract class NightbookDao {
     @Query("DELETE FROM notif_logs WHERE timestamp >= :start AND timestamp < :endExclusive")
     abstract suspend fun deleteNotifLogsInRange(start: Long, endExclusive: Long): Int
 
-    @Query("DELETE FROM notif_logs WHERE excludedUntil <= :now OR (excludedUntil IS NULL AND timestamp < :cutoffExclusive AND (retryAt IS NULL OR aiScreened = 1))")
+    @Query("DELETE FROM notif_logs WHERE excludedUntil <= :now OR (excludedUntil IS NULL AND timestamp < :cutoffExclusive AND (retryAt IS NULL OR aiScreened = 1 OR retryAt <= :now))")
     abstract suspend fun deleteExpiredNotifLogs(cutoffExclusive: Long, now: Long): Int
 
     @Query(
@@ -63,7 +63,7 @@ abstract class NightbookDao {
     @Query(
         "SELECT * FROM notif_logs WHERE aiScreened = 0 AND (retryAt IS NULL OR retryAt <= :now) " +
             "AND (:start = -9223372036854775808 OR :end = -9223372036854775808 OR (timestamp >= :start AND timestamp < :end)) " +
-            "ORDER BY timestamp ASC, id ASC LIMIT :limit",
+            "ORDER BY timestamp DESC, id DESC LIMIT :limit",
     )
     abstract suspend fun unscreenedNotifLogs(limit: Int, now: Long, start: Long, end: Long): List<NotifLogEntity>
 

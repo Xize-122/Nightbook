@@ -73,12 +73,38 @@ class NightNotificationListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn != null && tryCaptureMusicBgm(sbn)) return
+        if (sbn != null) trySnoozeForSleepRoom(sbn)
         val incoming = extract(sbn) ?: return
         serviceScope.launch {
             processMutex.withLock {
                 process(incoming)
             }
         }
+    }
+
+    /**
+     * Snoozes incoming work notifications while Sleep Room is active regardless of whether the
+     * app is in [AppPrefs.notificationWhitelist], matching [snoozeStandingWorkNotifications].
+     */
+    private fun trySnoozeForSleepRoom(sbn: StatusBarNotification) {
+        if (!prefs.sleepRoomActive) return
+        val pkg = sbn.packageName.orEmpty()
+        if (pkg.isBlank() || pkg == this.packageName) return
+        val notification = sbn.notification ?: return
+        if (notification.flags and Notification.FLAG_FOREGROUND_SERVICE != 0) return
+        val extras = notification.extras ?: return
+        val title = extractTitle(extras)
+        val body = extractBody(extras)
+        if (!SleepRoomHelper.shouldSnoozeDuringSleep(pkg, title, body)) return
+        val duration = SleepRoomHelper.snoozeDurationUntilWake(
+            System.currentTimeMillis(),
+            prefs.sleepWakeHour,
+            prefs.sleepWakeMinute,
+        )
+        runCatching {
+            snoozeNotification(sbn.key, duration)
+            prefs.sleepSnoozedCount += 1
+        }.onFailure { Log.w(TAG, "Unable to snooze notification in Sleep Room", it) }
     }
 
     override fun onDestroy() {
@@ -219,20 +245,6 @@ class NightNotificationListener : NotificationListenerService() {
                     content = analysis.redactedContent, timestamp = incoming.postedAt, sourceKey = source),
                 transaction,
             )
-            if (prefs.sleepRoomActive && SleepRoomHelper.shouldSnoozeDuringSleep(
-                    incoming.packageName, incoming.title, incoming.body,
-                )
-            ) {
-                val duration = SleepRoomHelper.snoozeDurationUntilWake(
-                    System.currentTimeMillis(),
-                    prefs.sleepWakeHour,
-                    prefs.sleepWakeMinute,
-                )
-                runCatching {
-                    snoozeNotification(incoming.key, duration)
-                    prefs.sleepSnoozedCount += 1
-                }.onFailure { Log.w(TAG, "Unable to snooze notification in Sleep Room", it) }
-            }
             if (!captured) return
             val counters = prefs.recordWatchedNotification()
             if (transaction == null) {
