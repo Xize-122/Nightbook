@@ -1,22 +1,36 @@
 package com.nazuna.nightbook.ui.screens
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -29,11 +43,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.nazuna.nightbook.data.NightbookDao
+import androidx.compose.ui.unit.sp
 import com.nazuna.nightbook.data.DailyReviewEntity
 import com.nazuna.nightbook.data.NightBgmEntity
+import com.nazuna.nightbook.data.NightbookDao
 import com.nazuna.nightbook.data.NotifLogEntity
 import com.nazuna.nightbook.data.NotificationParser
 import com.nazuna.nightbook.data.PhasedReviewEntity
@@ -44,15 +61,29 @@ import com.nazuna.nightbook.data.displayTitle
 import com.nazuna.nightbook.review.NightCounter
 import com.nazuna.nightbook.review.cleanReviewBody
 import com.nazuna.nightbook.ui.BeerGold
+import com.nazuna.nightbook.ui.BgObsidian
+import com.nazuna.nightbook.ui.BorderHairline
+import com.nazuna.nightbook.ui.BorderSubtle
 import com.nazuna.nightbook.ui.DangerCrimson
 import com.nazuna.nightbook.ui.MintStatus
 import com.nazuna.nightbook.ui.NazunaViolet
 import com.nazuna.nightbook.ui.NeonRose
 import com.nazuna.nightbook.ui.NightBadge
-import com.nazuna.nightbook.ui.NightInk
 import com.nazuna.nightbook.ui.SurfaceElevated
+import com.nazuna.nightbook.ui.TextMuted
+import com.nazuna.nightbook.ui.TextPrimary
+import com.nazuna.nightbook.ui.TextSecondary
 import com.nazuna.nightbook.ui.ThoughtDisclosure
 import com.nazuna.nightbook.ui.VendingCyan
+import com.nazuna.nightbook.ui.components.NightDialog
+import com.nazuna.nightbook.ui.components.NightFieldLabel
+import com.nazuna.nightbook.ui.components.NightInfoBanner
+import com.nazuna.nightbook.ui.components.NightModalSheet
+import com.nazuna.nightbook.ui.components.nightChipBorder
+import com.nazuna.nightbook.ui.components.nightChipColors
+import com.nazuna.nightbook.ui.components.nightPrimaryButtonColors
+import com.nazuna.nightbook.ui.components.nightTextFieldColors
+import com.nazuna.nightbook.ui.components.nightTonalButtonColors
 import com.nazuna.nightbook.ui.decodeTaskList
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -72,8 +103,13 @@ internal sealed interface ReviewKey {
 }
 
 internal data class ReviewTrace(
-    val label: String, val summary: String, val references: String?, val start: Long?, val end: Long?,
-    val reasoning: String = "", val metrics: String? = null,
+    val label: String,
+    val summary: String,
+    val references: String?,
+    val start: Long?,
+    val end: Long?,
+    val reasoning: String = "",
+    val metrics: String? = null,
     val taskGroups: List<Pair<String, List<String>>> = emptyList(),
     val key: ReviewKey? = null,
     val title: String = "",
@@ -91,11 +127,21 @@ internal fun DailyReviewEntity.toTrace(): ReviewTrace {
     val label = if (reviewType == "BIWEEKLY") "双周复盘" else "全天复盘"
     val expense = String.format(Locale.ROOT, "%.2f", totalExpense)
     return ReviewTrace(
-        "$label · $date", summary, sources, coverageStart, coverageEnd, reasoningContent,
+        "$label · $date",
+        summary,
+        sources,
+        coverageStart,
+        coverageEnd,
+        reasoningContent,
         metrics = "支出 ¥$expense · 亮屏 $screenMinutes 分钟 · 解锁 $unlockCount 次\n" +
             "首次亮屏 ${firstWakeTime.ifBlank { "—" }} · 凌晨亮屏 $lateNightMinutes 分钟",
-        key = ReviewKey.Daily(date), title = title, userNote = userNote, confirmedAt = confirmedAt,
-        nightNumber = nightNumber, nextPreview = nextPreview, bloodFlavor = bloodFlavor,
+        key = ReviewKey.Daily(date),
+        title = title,
+        userNote = userNote,
+        confirmedAt = confirmedAt,
+        nightNumber = nightNumber,
+        nextPreview = nextPreview,
+        bloodFlavor = bloodFlavor,
     )
 }
 
@@ -103,32 +149,62 @@ internal fun PhasedReviewEntity.toTrace(): ReviewTrace {
     val workbook = reviewMode == ReviewMode.WORKBOOK.name || !tableName.isNullOrBlank()
     return ReviewTrace(
         label = tableName?.takeIf { it.isNotBlank() } ?: if (workbook) "工作表复盘" else "阶段复盘",
-        summary = summary, references = sources,
-        start = startMillis.takeUnless { workbook }, end = endMillis.takeUnless { workbook },
+        summary = summary,
+        references = sources,
+        start = startMillis.takeUnless { workbook },
+        end = endMillis.takeUnless { workbook },
         reasoning = reasoningContent,
         taskGroups = listOf(
             "优先处理" to decodeTaskList(immediateTasks),
             "稍后跟进" to decodeTaskList(laterTasks),
             "仅供参考" to decodeTaskList(infoOnly),
         ),
-        key = ReviewKey.Phased(id), title = title, userNote = userNote, tableName = tableName,
+        key = ReviewKey.Phased(id),
+        title = title,
+        userNote = userNote,
+        tableName = tableName,
         confirmedAt = confirmedAt,
     )
 }
 
 @Composable
 internal fun BillFilter(label: String, options: List<String>, selected: String, onSelect: (String) -> Unit) {
-    Text(label, color = NightInk.muted)
-    Row(Modifier.horizontalScroll(rememberScrollState())) {
-        FilterChip(selected.isEmpty(), { onSelect("") }, { Text("全部") })
-        options.forEach { option -> FilterChip(selected == option, { onSelect(option) }, { Text(option) }) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        NightFieldLabel(label)
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            FilterChip(
+                selected = selected.isEmpty(),
+                onClick = { onSelect("") },
+                label = { Text("全部") },
+                shape = RoundedCornerShape(10.dp),
+                colors = nightChipColors(BeerGold),
+                border = nightChipBorder(selected.isEmpty(), BeerGold),
+            )
+            options.forEach { option ->
+                val active = selected == option
+                FilterChip(
+                    selected = active,
+                    onClick = { onSelect(option) },
+                    label = { Text(option) },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = nightChipColors(BeerGold),
+                    border = nightChipBorder(active, BeerGold),
+                )
+            }
+        }
     }
 }
 
 @Composable
 internal fun ReviewTraceDialog(
-    dao: NightbookDao, initial: ReviewTrace, close: () -> Unit,
-    openBill: (TransactionEntity) -> Unit, openTodo: (TodoEntity) -> Unit,
+    dao: NightbookDao,
+    initial: ReviewTrace,
+    close: () -> Unit,
+    openBill: (TransactionEntity) -> Unit,
+    openTodo: (TodoEntity) -> Unit,
     onNotify: (String) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
@@ -150,6 +226,7 @@ internal fun ReviewTraceDialog(
     var nightBgms by remember(initial.key) { mutableStateOf<List<NightBgmEntity>>(emptyList()) }
     var confirmDialogOpen by remember(initial.key) { mutableStateOf(false) }
     var confirming by remember(initial.key) { mutableStateOf(false) }
+
     LaunchedEffect(row.key, row.start, row.end, row.confirmedAt) {
         val s = row.start
         val e = row.end
@@ -171,6 +248,7 @@ internal fun ReviewTraceDialog(
             }.getOrDefault(emptyList())
         }
     }
+
     fun openSource(kind: String, id: Long) {
         scope.launch {
             when (kind) {
@@ -188,6 +266,7 @@ internal fun ReviewTraceDialog(
             }
         }
     }
+
     val date = DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(ZoneId.systemDefault())
     val timeOnly = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
     val notifIds = remember(refs) { ids("notifications") }
@@ -230,165 +309,283 @@ internal fun ReviewTraceDialog(
         sourceLabels = loaded
     }
 
-    AlertDialog(
-        onDismissRequest = close,
-        containerColor = SurfaceElevated,
-        title = {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(row.displayTitle, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                if (row.key != null) ReviewActionButtons(onEdit = { editing = true }, onDelete = { deleting = true })
+    val start = row.start
+    val end = row.end
+    val subtitleText = when {
+        start != null && end != null -> "覆盖 ${date.format(Instant.ofEpochMilli(start))} 至 ${date.format(Instant.ofEpochMilli(end))}"
+        !row.tableName.isNullOrBlank() -> "工作表 · ${row.tableName}"
+        else -> null
+    }
+    val count = associatedCount ?: 0L
+
+    NightModalSheet(
+        title = row.displayTitle,
+        subtitle = subtitleText,
+        onDismiss = close,
+        headerActions = if (row.key != null) {
+            { ReviewActionButtons(onEdit = { editing = true }, onDelete = { deleting = true }) }
+        } else null,
+        footer = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                when {
+                    row.key != null && row.confirmedAt == null -> {
+                        Button(
+                            enabled = !confirming,
+                            onClick = { confirmDialogOpen = true },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = nightTonalButtonColors(MintStatus),
+                            modifier = Modifier.weight(1.25f),
+                        ) {
+                            Text("确认复盘")
+                        }
+                    }
+                    row.key != null && count > 0L -> {
+                        Button(
+                            enabled = !confirming,
+                            onClick = { confirmDialogOpen = true },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = nightTonalButtonColors(BeerGold),
+                            modifier = Modifier.weight(1.25f),
+                        ) {
+                            Text("清理时段通知 ($count)")
+                        }
+                    }
+                }
+                OutlinedButton(
+                    onClick = close,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(0.85.dp, BorderHairline),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("关闭", color = TextSecondary)
+                }
             }
         },
-        text = {
-            Column(Modifier.heightIn(max = 475.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val start = row.start
-                val end = row.end
-                if (start != null && end != null) {
-                    Text("覆盖 ${date.format(Instant.ofEpochMilli(start))} 至 ${date.format(Instant.ofEpochMilli(end))}", color = NightInk.muted)
-                }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 540.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 if (row.key != null) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        val confirmedAt = row.confirmedAt
-                        if (confirmedAt != null) {
-                            NightBadge(
-                                label = "✓ 已确认 · ${date.format(Instant.ofEpochMilli(confirmedAt))}",
-                                accent = MintStatus,
-                            )
-                        } else {
-                            NightBadge(label = "待手动确认", accent = BeerGold)
-                        }
-                        val count = associatedCount ?: 0L
-                        if (count > 0L) {
-                            Text("时段关联通知 $count 条", color = NightInk.muted, style = MaterialTheme.typography.labelSmall)
-                        }
+                    val confirmedAt = row.confirmedAt
+                    if (confirmedAt != null) {
+                        NightBadge(
+                            label = "✓ 已确认 · ${date.format(Instant.ofEpochMilli(confirmedAt))}",
+                            accent = MintStatus,
+                        )
+                    } else {
+                        NightBadge(label = "待手动确认", accent = BeerGold)
                     }
                 }
-                if (row.nightNumber != null || row.bloodFlavor.isNotBlank()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        row.nightNumber?.let { NightBadge(NightCounter.formatEpisode(it), accent = NazunaViolet) }
-                        if (row.bloodFlavor.isNotBlank()) {
-                            NightBadge("血味 · ${row.bloodFlavor}", accent = NeonRose)
-                        }
-                    }
+                row.nightNumber?.let { NightBadge(NightCounter.formatEpisode(it), accent = NazunaViolet) }
+                if (row.bloodFlavor.isNotBlank()) {
+                    NightBadge("血味 · ${row.bloodFlavor}", accent = NeonRose)
                 }
-                row.tableName?.takeIf { it.isNotBlank() }?.let { Text("工作表 · $it", color = NightInk.muted) }
-                if (cleanedNote.isNotBlank()) Text(cleanedNote, color = NazunaViolet,
-                    style = MaterialTheme.typography.bodyMedium)
-                row.metrics?.let { Text(it, color = NightInk.muted, style = MaterialTheme.typography.bodySmall) }
-                Text(cleanedSummary, style = MaterialTheme.typography.bodyMedium.copy(color = NightInk.text))
-                if (row.nextPreview.isNotBlank()) {
+                if (count > 0L) {
+                    NightBadge("关联通知 $count 条", accent = TextSecondary)
+                }
+            }
+
+            if (cleanedNote.isNotBlank()) {
+                NightInfoBanner(text = cleanedNote, accent = NazunaViolet)
+            }
+
+            row.metrics?.let { metricBlock ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = BgObsidian.copy(alpha = 0.55f),
+                    border = BorderStroke(0.75.dp, BorderSubtle),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
                     Text(
-                        text = "下集预告 · ${cleanReviewBody(row.nextPreview)}",
-                        color = VendingCyan,
-                        style = MaterialTheme.typography.labelMedium,
+                        text = metricBlock,
+                        color = TextSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
                     )
                 }
-                if (nightBgms.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("今夜的歌", color = VendingCyan, style = MaterialTheme.typography.titleSmall)
+            }
+
+            Text(
+                text = cleanedSummary,
+                color = TextPrimary,
+                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp),
+            )
+
+            if (row.nextPreview.isNotBlank()) {
+                NightInfoBanner(
+                    text = "下集预告 · ${cleanReviewBody(row.nextPreview)}",
+                    accent = VendingCyan,
+                )
+            }
+
+            if (nightBgms.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = SurfaceElevated.copy(alpha = 0.78f),
+                    border = BorderStroke(0.75.dp, BorderSubtle),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(Icons.Outlined.MusicNote, contentDescription = null, tint = VendingCyan, modifier = Modifier.size(16.dp))
+                            Text("今夜的歌", color = VendingCyan, style = MaterialTheme.typography.titleSmall)
+                        }
                         nightBgms.forEach { bgm ->
                             val at = timeOnly.format(Instant.ofEpochMilli(bgm.timestamp))
                             val track = bgm.trackTitle + if (bgm.artist.isNotBlank()) " — ${bgm.artist}" else ""
-                            Text("♪ $at · $track（${bgm.appName}）", color = NightInk.muted, style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                text = "$at · $track（${bgm.appName}）",
+                                color = TextSecondary,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
                         }
                     }
                 }
-                row.taskGroups.filter { it.second.isNotEmpty() }.forEach { (label, tasks) ->
-                    Text(label, style = MaterialTheme.typography.titleSmall)
-                    tasks.forEach { task ->
-                        val cleaned = cleanReviewBody(task)
-                        if (cleaned.isNotBlank()) Text("• $cleaned", style = MaterialTheme.typography.bodySmall)
+            }
+
+            row.taskGroups.filter { it.second.isNotEmpty() }.forEach { (label, tasks) ->
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = SurfaceElevated.copy(alpha = 0.72f),
+                    border = BorderStroke(0.75.dp, BorderSubtle),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(label, color = TextPrimary, style = MaterialTheme.typography.titleSmall)
+                        tasks.forEach { task ->
+                            val cleaned = cleanReviewBody(task)
+                            if (cleaned.isNotBlank()) {
+                                Text("• $cleaned", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
                     }
                 }
-                ThoughtDisclosure(row.reasoning)
-                if (refs == null && row.tableName.isNullOrBlank()) Text("该记录没有保存来源清单。", color = NightInk.muted)
-                feedback?.let { Text(it, color = NightInk.warning) }
-                selection?.let { log ->
-                    Text("${log.appName} · ${log.title}")
-                    if (log.excludedUntil != null) Text("该来源已排除", color = NightInk.muted)
-                    OutlinedTextField(correction, { correction = it }, label = { Text("脱敏内容") })
-                    TextButton(onClick = {
-                        scope.launch {
-                            val safe = NotificationParser.redactSensitive(correction, log.title).text
-                            runCatching { dao.updateNotifLog(log.copy(content = safe, excludedUntil = null,
-                                assessment = null, retryAt = null, aiScreened = true)) }.onSuccess {
-                                feedback = if (it == 1) "已纠正来源" else "通知来源已清理"
-                                selection = null
-                            }.onFailure { feedback = "保存失败，请重试" }
+            }
+
+            ThoughtDisclosure(row.reasoning)
+
+            if (refs == null && row.tableName.isNullOrBlank()) {
+                Text("该记录没有保存来源清单。", color = TextMuted, style = MaterialTheme.typography.bodySmall)
+            }
+            feedback?.let { NightInfoBanner(text = it, accent = DangerCrimson) }
+
+            selection?.let { log ->
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = SurfaceElevated,
+                    border = BorderStroke(0.85.dp, BorderHairline),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("${log.appName} · ${log.title}", color = TextPrimary, style = MaterialTheme.typography.titleSmall)
+                        if (log.excludedUntil != null) {
+                            Text("该来源已排除", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
                         }
-                    }) { Text("保存更正") }
+                        OutlinedTextField(
+                            value = correction,
+                            onValueChange = { correction = it },
+                            label = { Text("脱敏内容") },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = nightTextFieldColors(NazunaViolet),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        TextButton(
+                            onClick = {
+                                scope.launch {
+                                    val safe = NotificationParser.redactSensitive(correction, log.title).text
+                                    runCatching {
+                                        dao.updateNotifLog(
+                                            log.copy(
+                                                content = safe,
+                                                excludedUntil = null,
+                                                assessment = null,
+                                                retryAt = null,
+                                                aiScreened = true,
+                                            ),
+                                        )
+                                    }.onSuccess {
+                                        feedback = if (it == 1) "已纠正来源" else "通知来源已清理"
+                                        selection = null
+                                    }.onFailure { feedback = "保存失败，请重试" }
+                                }
+                            },
+                            contentPadding = PaddingValues(0.dp),
+                        ) { Text("保存更正", color = NazunaViolet) }
+                    }
                 }
-                if (totalSources > 0) {
-                    val summaryParts = buildList {
-                        if (notifIds.isNotEmpty()) add("${notifIds.size} 条通知")
-                        if (txIds.isNotEmpty()) add("${txIds.size} 笔账单")
-                        if (todoIds.isNotEmpty()) add("${todoIds.size} 条待办")
-                    }.joinToString(" · ")
-                    TextButton(onClick = { showSources = !showSources }) {
+            }
+
+            if (totalSources > 0) {
+                val summaryParts = buildList {
+                    if (notifIds.isNotEmpty()) add("${notifIds.size} 条通知")
+                    if (txIds.isNotEmpty()) add("${txIds.size} 笔账单")
+                    if (todoIds.isNotEmpty()) add("${todoIds.size} 条待办")
+                }.joinToString(" · ")
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = SurfaceElevated.copy(alpha = 0.65f),
+                    border = BorderStroke(0.75.dp, BorderSubtle),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { showSources = !showSources },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
                         Text(
                             text = if (showSources) "收起来源明细（$summaryParts）" else "查看来源明细（$summaryParts）",
-                            color = NightInk.muted,
+                            color = TextSecondary,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                        Icon(
+                            imageVector = if (showSources) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            tint = TextSecondary,
+                            modifier = Modifier.size(18.dp),
                         )
                     }
-                    if (showSources) {
+                }
+                if (showSources) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         txIds.forEach { id ->
-                            TextButton(onClick = { openSource("T", id) }) {
-                                Text(
-                                    text = sourceLabels["T:$id"] ?: "加载账单中…",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
+                            SourceRowItem(sourceLabels["T:$id"] ?: "加载账单中…") { openSource("T", id) }
                         }
                         todoIds.forEach { id ->
-                            TextButton(onClick = { openSource("D", id) }) {
-                                Text(
-                                    text = sourceLabels["D:$id"] ?: "加载待办中…",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
+                            SourceRowItem(sourceLabels["D:$id"] ?: "加载待办中…") { openSource("D", id) }
                         }
                         notifIds.forEach { id ->
-                            TextButton(onClick = { openSource("N", id) }) {
-                                Text(
-                                    text = sourceLabels["N:$id"] ?: "加载通知中…",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
+                            SourceRowItem(sourceLabels["N:$id"] ?: "加载通知中…") { openSource("N", id) }
                         }
                     }
                 }
             }
-        },
-        dismissButton = {
-            val count = associatedCount ?: 0L
-            when {
-                row.key != null && row.confirmedAt == null -> {
-                    TextButton(enabled = !confirming, onClick = { confirmDialogOpen = true }) {
-                        Text("确认复盘", color = MintStatus)
-                    }
-                }
-                row.key != null && count > 0L -> {
-                    TextButton(enabled = !confirming, onClick = { confirmDialogOpen = true }) {
-                        Text("清理时段通知 ($count)", color = BeerGold)
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(close) { Text("关闭") } },
-    )
+            Spacer(Modifier.height(4.dp))
+        }
+    }
+
     if (confirmDialogOpen && row.key != null) {
         val key = row.key!!
-        val count = associatedCount ?: 0L
         fun executeConfirm(deleteAssociated: Boolean) {
             confirming = true
             scope.launch {
@@ -419,26 +616,17 @@ internal fun ReviewTraceDialog(
                 }
             }
         }
-        AlertDialog(
-            onDismissRequest = { if (!confirming) confirmDialogOpen = false },
-            containerColor = SurfaceElevated,
-            title = { Text(if (row.confirmedAt == null) "确认复盘内容" else "清理时段关联信息") },
-            text = {
-                Text(
-                    if (count > 0L) {
-                        "该复盘时段内共有 $count 条关联通知日志。删除后将不再占用空间或被重复读取；已保存的账单、待办与本条复盘正文不受任何影响。"
-                    } else {
-                        "该时段内已无残留原始通知日志，确认后将标记此复盘为已确认。"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            },
+        NightDialog(
+            title = if (row.confirmedAt == null) "确认复盘内容" else "清理时段关联信息",
+            onDismiss = { if (!confirming) confirmDialogOpen = false },
             dismissButton = {
                 Row {
-                    TextButton(enabled = !confirming, onClick = { confirmDialogOpen = false }) { Text("取消") }
+                    TextButton(enabled = !confirming, onClick = { confirmDialogOpen = false }) {
+                        Text("取消", color = TextSecondary)
+                    }
                     if (row.confirmedAt == null && count > 0L) {
                         TextButton(enabled = !confirming, onClick = { executeConfirm(deleteAssociated = false) }) {
-                            Text("仅确认保留")
+                            Text("仅确认保留", color = NazunaViolet)
                         }
                     }
                 }
@@ -451,11 +639,23 @@ internal fun ReviewTraceDialog(
                     Text(
                         text = if (count > 0L) "确认并删除关联信息" else "确认复盘",
                         color = if (count > 0L) DangerCrimson else MintStatus,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
             },
-        )
+        ) {
+            Text(
+                if (count > 0L) {
+                    "该复盘时段内共有 $count 条关联通知日志。删除后将不再占用空间或被重复读取；已保存的账单、待办与本条复盘正文不受任何影响。"
+                } else {
+                    "该时段内已无残留原始通知日志，确认后将标记此复盘为已确认。"
+                },
+                color = TextSecondary,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
     }
+
     if (editing) {
         ReviewMetaDialog(dao, row, onDismiss = { editing = false }) {
             row = it
@@ -473,14 +673,65 @@ internal fun ReviewTraceDialog(
 }
 
 @Composable
+private fun SourceRowItem(label: String, onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = BgObsidian.copy(alpha = 0.55f),
+        border = BorderStroke(0.75.dp, BorderSubtle),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = label,
+                color = TextPrimary,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = TextMuted,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}
+
+@Composable
 internal fun ReviewActionButtons(onEdit: () -> Unit, onDelete: () -> Unit) {
-    IconButton(onEdit) { Icon(Icons.Outlined.Edit, contentDescription = "编辑复盘标题与备注", tint = NazunaViolet) }
-    IconButton(onDelete) { Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除复盘", tint = DangerCrimson) }
+    IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
+        Icon(
+            Icons.Outlined.Edit,
+            contentDescription = "编辑复盘标题与备注",
+            tint = NazunaViolet,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+    IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
+        Icon(
+            Icons.Outlined.DeleteOutline,
+            contentDescription = "删除复盘",
+            tint = DangerCrimson.copy(alpha = 0.85f),
+            modifier = Modifier.size(18.dp),
+        )
+    }
 }
 
 @Composable
 internal fun ReviewDeleteDialog(
-    dao: NightbookDao, row: ReviewTrace, onDismiss: () -> Unit, onDeleted: () -> Unit,
+    dao: NightbookDao,
+    row: ReviewTrace,
+    onDismiss: () -> Unit,
+    onDeleted: () -> Unit,
 ) {
     val key = row.key ?: return
     DeleteConfirmationDialog(
@@ -499,7 +750,10 @@ internal fun ReviewDeleteDialog(
 
 @Composable
 internal fun ReviewMetaDialog(
-    dao: NightbookDao, row: ReviewTrace, onDismiss: () -> Unit, onSaved: (ReviewTrace) -> Unit,
+    dao: NightbookDao,
+    row: ReviewTrace,
+    onDismiss: () -> Unit,
+    onSaved: (ReviewTrace) -> Unit,
 ) {
     val key = row.key ?: return
     val scope = rememberCoroutineScope()
@@ -507,43 +761,63 @@ internal fun ReviewMetaDialog(
     var note by rememberSaveable(key) { mutableStateOf(row.userNote) }
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    AlertDialog(
-        onDismissRequest = { if (!saving) onDismiss() },
-        containerColor = SurfaceElevated,
-        title = { Text("编辑复盘") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    title, { title = it.take(100) }, label = { Text("标题") },
-                    placeholder = { Text(row.label) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(note, { note = it.take(240) }, label = { Text("备注") },
-                    maxLines = 4, modifier = Modifier.fillMaxWidth())
-                if (failed) Text("保存失败，请重试。", color = DangerCrimson)
+    NightDialog(
+        title = "编辑复盘",
+        onDismiss = { if (!saving) onDismiss() },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !saving) {
+                Text("取消", color = TextSecondary)
             }
         },
-        dismissButton = { TextButton(onDismiss, enabled = !saving) { Text("取消") } },
         confirmButton = {
-            TextButton(enabled = !saving, onClick = {
-                saving = true
-                failed = false
-                val revised = row.copy(title = title.trim(), userNote = note.trim())
-                scope.launch {
-                    try {
-                        val changed = when (key) {
-                            is ReviewKey.Daily -> dao.updateDailyReviewMeta(key.date, revised.title, revised.userNote)
-                            is ReviewKey.Phased -> dao.updatePhasedReviewMeta(key.id, revised.title, revised.userNote)
+            Button(
+                enabled = !saving,
+                shape = RoundedCornerShape(12.dp),
+                colors = nightPrimaryButtonColors(NazunaViolet),
+                onClick = {
+                    saving = true
+                    failed = false
+                    val revised = row.copy(title = title.trim(), userNote = note.trim())
+                    scope.launch {
+                        try {
+                            val changed = when (key) {
+                                is ReviewKey.Daily -> dao.updateDailyReviewMeta(key.date, revised.title, revised.userNote)
+                                is ReviewKey.Phased -> dao.updatePhasedReviewMeta(key.id, revised.title, revised.userNote)
+                            }
+                            if (changed == 1) onSaved(revised) else failed = true
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            failed = true
+                        } finally {
+                            saving = false
                         }
-                        if (changed == 1) onSaved(revised) else failed = true
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        failed = true
-                    } finally {
-                        saving = false
                     }
-                }
-            }) { Text(if (saving) "保存中" else "保存") }
+                },
+            ) { Text(if (saving) "保存中…" else "保存") }
         },
-    )
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it.take(100) },
+                label = { Text("标题") },
+                placeholder = { Text(row.label) },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                colors = nightTextFieldColors(NazunaViolet),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = note,
+                onValueChange = { note = it.take(240) },
+                label = { Text("备注") },
+                maxLines = 4,
+                shape = RoundedCornerShape(12.dp),
+                colors = nightTextFieldColors(NazunaViolet),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (failed) Text("保存失败，请重试。", color = DangerCrimson, style = MaterialTheme.typography.bodySmall)
+        }
+    }
 }

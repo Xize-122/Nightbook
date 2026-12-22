@@ -1,30 +1,29 @@
 package com.nazuna.nightbook.ui.screens
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -44,29 +43,37 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.nazuna.nightbook.R
 import com.nazuna.nightbook.data.NightbookDatabase
 import com.nazuna.nightbook.data.TodoEntity
 import com.nazuna.nightbook.review.BreakdownResult
 import com.nazuna.nightbook.review.BreakdownStep
 import com.nazuna.nightbook.review.LlmReviewClient
-import com.nazuna.nightbook.ui.NightInk
+import com.nazuna.nightbook.ui.BorderSubtle
+import com.nazuna.nightbook.ui.DangerCrimson
+import com.nazuna.nightbook.ui.NazunaViolet
+import com.nazuna.nightbook.ui.NeonRose
 import com.nazuna.nightbook.ui.NightCard
 import com.nazuna.nightbook.ui.SectionKicker
+import com.nazuna.nightbook.ui.SurfaceElevated
+import com.nazuna.nightbook.ui.TextPrimary
+import com.nazuna.nightbook.ui.TextSecondary
 import com.nazuna.nightbook.ui.ThoughtDisclosure
+import com.nazuna.nightbook.ui.components.NightFieldLabel
+import com.nazuna.nightbook.ui.components.NightInfoBanner
+import com.nazuna.nightbook.ui.components.NightModalSheet
+import com.nazuna.nightbook.ui.components.nightChipBorder
+import com.nazuna.nightbook.ui.components.nightChipColors
+import com.nazuna.nightbook.ui.components.nightPrimaryButtonColors
+import com.nazuna.nightbook.ui.components.nightTextFieldColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.LocalDate
 
 private val BLOCKER_TAGS = listOf("任务太大", "缺前置信息", "不知从哪下手", "纯拖延")
 
 /**
- * Interaction breakdown surface opened from any task card. It keeps checked steps selected across
- * regenerations only when the step text still exists.
+ * Interactive task breakdown ModalBottomSheet opened from any task card.
  */
 @Composable
 internal fun TaskBreakdownDialog(
@@ -155,176 +162,155 @@ internal fun TaskBreakdownDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = { if (!saving) onDismiss() },
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Surface(
-            color = NightInk.card.copy(alpha = 1f),
-            shape = RoundedCornerShape(28.dp),
-            modifier = Modifier
-                .fillMaxWidth(0.95f)
-                .fillMaxHeight(0.92f)
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding(),
-        ) {
-            Column(modifier = Modifier.padding(18.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.breakdown_title),
-                            color = NightInk.text,
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
-                        )
-                        Text(
-                            text = todo.title,
-                            color = NightInk.muted,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                        )
-                    }
-                    TextButton(onClick = onDismiss, enabled = !saving) {
-                        Text(stringResource(R.string.ai_close), color = NightInk.muted)
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-
-                Column(
+    NightModalSheet(
+        title = stringResource(R.string.breakdown_title),
+        subtitle = todo.title,
+        onDismiss = onDismiss,
+        dismissEnabled = !saving,
+        footer = if (result != null) {
+            {
+                Button(
+                    onClick = ::saveChecked,
+                    enabled = !saving,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = nightPrimaryButtonColors(NazunaViolet),
                     modifier = Modifier
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState()),
+                        .fillMaxWidth()
+                        .height(46.dp),
                 ) {
-                    SectionKicker(stringResource(R.string.breakdown_blocker))
-                    Spacer(Modifier.height(5.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    ) {
-                        BLOCKER_TAGS.forEach { tag ->
-                            FilterChip(
-                                selected = blocker == tag,
-                                onClick = { blocker = if (blocker == tag) "" else tag },
-                                label = { Text(tag) },
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = extraContext,
-                        onValueChange = { extraContext = it.take(2_000) },
-                        label = { Text(stringResource(R.string.breakdown_context)) },
-                        minLines = 1,
-                        maxLines = 3,
-                        modifier = Modifier.fillMaxWidth(),
+                    Text(stringResource(R.string.breakdown_confirm))
+                }
+            }
+        } else null,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 540.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            NightFieldLabel(stringResource(R.string.breakdown_blocker))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                BLOCKER_TAGS.forEach { tag ->
+                    val active = blocker == tag
+                    FilterChip(
+                        selected = active,
+                        onClick = { blocker = if (active) "" else tag },
+                        label = { Text(tag) },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = nightChipColors(NeonRose),
+                        border = nightChipBorder(active, NeonRose),
                     )
-                    Spacer(Modifier.height(8.dp))
-                    Button(
-                        onClick = { run(false) },
-                        enabled = !loading,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                    ) {
-                        Text(stringResource(R.string.breakdown_start))
-                    }
-                    if (loading) {
-                        Spacer(Modifier.height(14.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(22.dp),
-                                color = NightInk.rose,
-                                strokeWidth = 2.dp,
-                            )
-                            Spacer(Modifier.width(9.dp))
-                            Text(
-                                text = stringResource(R.string.breakdown_loading),
-                                color = NightInk.muted,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    }
-                    errorText?.let { error ->
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = error,
-                            color = NightInk.warning,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
+                }
+            }
 
-                    result?.let { current ->
-                        Spacer(Modifier.height(14.dp))
-                        ThoughtDisclosure(text = current.reasoningContent)
+            OutlinedTextField(
+                value = extraContext,
+                onValueChange = { extraContext = it.take(2_000) },
+                label = { Text(stringResource(R.string.breakdown_context)) },
+                minLines = 1,
+                maxLines = 3,
+                shape = RoundedCornerShape(14.dp),
+                colors = nightTextFieldColors(NazunaViolet),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Button(
+                onClick = { run(false) },
+                enabled = !loading,
+                shape = RoundedCornerShape(14.dp),
+                colors = nightPrimaryButtonColors(NazunaViolet),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp),
+            ) {
+                Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.breakdown_start))
+            }
+
+            if (loading) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = NeonRose,
+                        strokeWidth = 2.dp,
+                    )
+                    Text(
+                        text = stringResource(R.string.breakdown_loading),
+                        color = TextSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+
+            errorText?.let { NightInfoBanner(text = it, accent = DangerCrimson) }
+
+            result?.let { current ->
+                ThoughtDisclosure(text = current.reasoningContent)
+                NightCard(
+                    color = NeonRose.copy(alpha = 0.08f),
+                    borderColor = NeonRose.copy(alpha = 0.25f),
+                    contentPadding = PaddingValues(14.dp),
+                ) {
+                    SectionKicker(stringResource(R.string.breakdown_core), NeonRose)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = current.coreBottleneck,
+                        color = TextPrimary,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    if (current.nazunaTip.isNotBlank()) {
                         Spacer(Modifier.height(6.dp))
-                        NightCard(
-                            color = NightInk.rose.copy(alpha = 0.09f),
-                            borderColor = NightInk.rose.copy(alpha = 0.28f),
-                        ) {
-                            SectionKicker(stringResource(R.string.breakdown_core), NightInk.rose)
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = current.coreBottleneck,
-                                color = NightInk.text,
-                                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
-                            )
-                            if (current.nazunaTip.isNotBlank()) {
-                                Spacer(Modifier.height(5.dp))
-                                Text(
-                                    text = current.nazunaTip,
-                                    color = NightInk.life,
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        current.steps.withIndex()
-                            .groupBy({ it.value.category }, { it })
-                            .forEach { (category, indexedSteps) ->
-                                SectionKicker(category, NightInk.work)
-                                Spacer(Modifier.height(3.dp))
-                                indexedSteps.forEach { (index, step) ->
-                                    StepRow(
-                                        step = step,
-                                        checked = index in selected,
-                                        onChecked = { checked ->
-                                            selected = if (checked) selected + index else selected - index
-                                        },
-                                    )
-                                }
-                                Spacer(Modifier.height(7.dp))
-                            }
-                        OutlinedTextField(
-                            value = feedback,
-                            onValueChange = { feedback = it.take(1_500) },
-                            label = { Text(stringResource(R.string.breakdown_feedback)) },
-                            placeholder = { Text(stringResource(R.string.breakdown_feedback_hint)) },
-                            minLines = 1,
-                            maxLines = 3,
-                            modifier = Modifier.fillMaxWidth(),
+                        Text(
+                            text = current.nazunaTip,
+                            color = NeonRose.copy(alpha = 0.9f),
+                            style = MaterialTheme.typography.labelSmall,
                         )
-                        Spacer(Modifier.height(8.dp))
-                        TextButton(
-                            onClick = { run(true) },
-                            enabled = !loading,
-                            contentPadding = PaddingValues(0.dp),
-                        ) {
-                            Text(stringResource(R.string.breakdown_regenerate), color = NightInk.life)
-                        }
                     }
                 }
 
-                result?.let {
-                    Spacer(Modifier.height(8.dp))
-                    Button(
-                        onClick = ::saveChecked,
-                        enabled = !saving,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                    ) {
-                        Text(stringResource(R.string.breakdown_confirm))
+                current.steps.withIndex()
+                    .groupBy({ it.value.category }, { it })
+                    .forEach { (category, indexedSteps) ->
+                        SectionKicker(category, NazunaViolet)
+                        indexedSteps.forEach { (index, step) ->
+                            StepRow(
+                                step = step,
+                                checked = index in selected,
+                                onChecked = { checked ->
+                                    selected = if (checked) selected + index else selected - index
+                                },
+                            )
+                        }
                     }
+
+                OutlinedTextField(
+                    value = feedback,
+                    onValueChange = { feedback = it.take(1_500) },
+                    label = { Text(stringResource(R.string.breakdown_feedback)) },
+                    placeholder = { Text(stringResource(R.string.breakdown_feedback_hint)) },
+                    minLines = 1,
+                    maxLines = 3,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = nightTextFieldColors(NeonRose),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                TextButton(
+                    onClick = { run(true) },
+                    enabled = !loading,
+                    contentPadding = PaddingValues(0.dp),
+                ) {
+                    Text(stringResource(R.string.breakdown_regenerate), color = NeonRose)
                 }
             }
         }
@@ -337,28 +323,38 @@ private fun StepRow(
     checked: Boolean,
     onChecked: (Boolean) -> Unit,
 ) {
-    Row(
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = SurfaceElevated.copy(alpha = 0.85f),
+        border = BorderStroke(0.75.dp, BorderSubtle),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(NightInk.midnight.copy(alpha = 0.3f))
-            .clickable { onChecked(!checked) }
-            .padding(horizontal = 6.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.Top,
+            .clickable { onChecked(!checked) },
     ) {
-        Checkbox(checked = checked, onCheckedChange = onChecked)
-        Column(modifier = Modifier.weight(1f).padding(top = 6.dp, bottom = 5.dp)) {
-            Text(
-                text = "${step.title} · ${step.estimatedMinutes} 分钟",
-                color = NightInk.text,
-                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-            )
-            Text(
-                text = step.reason,
-                color = NightInk.muted,
-                style = MaterialTheme.typography.labelSmall,
-            )
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Checkbox(checked = checked, onCheckedChange = onChecked)
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(top = 6.dp, bottom = 5.dp, end = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "${step.title} · ${step.estimatedMinutes} 分钟",
+                    color = TextPrimary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    text = step.reason,
+                    color = TextSecondary,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
         }
     }
 }

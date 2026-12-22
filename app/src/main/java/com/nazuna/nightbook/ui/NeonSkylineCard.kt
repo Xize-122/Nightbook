@@ -1,5 +1,6 @@
 package com.nazuna.nightbook.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -13,8 +14,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -33,7 +39,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.nazuna.nightbook.data.DailyReviewEntity
 import com.nazuna.nightbook.review.NightCounter
 import java.time.LocalDate
@@ -58,7 +63,7 @@ private fun bloodFlavorAccent(flavor: String): Color = when {
 }
 
 /**
- * 30-Night Call of the Night neon skyline rendered locally with Compose Canvas.
+ * 30-Night Call of the Night skyline rendered locally with Compose Canvas.
  * Each skyscraper represents one night: height = screen/late-night intensity,
  * rooftop neon = blood flavor tone, lit windows = recorded activity.
  */
@@ -77,7 +82,6 @@ internal fun NeonSkylineCard(
             val row = byDate[date.toString()]
             val ep = row?.nightNumber ?: NightCounter.nightNumber(date, anchorDate ?: date)
             if (row == null) {
-                // Subtle organic low-rise silhouette for nights without a daily review yet
                 val baseline = 0.14f + ((date.dayOfYear * 37) % 10) * 0.014f
                 SkylineDay(date, null, ep, BorderHairline, baseline, 0)
             } else {
@@ -103,18 +107,18 @@ internal fun NeonSkylineCard(
     val active = days.getOrNull(selectedIdx)
     val recordedCount = remember(days) { days.count { it.review != null } }
 
-    NightCard(modifier = modifier.fillMaxWidth(), accentStrip = VendingCyan) {
+    NightCard(modifier = modifier.fillMaxWidth()) {
         NightSectionHeader(
-            title = "30 夜霓虹天际线",
-            kicker = "CITY SKYLINE · CALL OF THE NIGHT",
+            title = "近 30 夜城市天际线",
+            subtitle = "轻点任意一栋建筑检视当夜档案",
             accent = VendingCyan,
             trailing = { NightBadge("$recordedCount / 30 夜", accent = NazunaViolet) },
         )
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(126.dp)
+                .height(132.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .background(BgObsidian)
                 .pointerInput(days) {
@@ -130,45 +134,42 @@ internal fun NeonSkylineCard(
                 },
         ) {
             Canvas(Modifier.fillMaxSize()) {
-                // Deep midnight sky gradient
                 drawRect(
                     brush = Brush.verticalGradient(
                         listOf(
-                            Color(0xFF070A1B),
-                            Color(0xFF151236),
-                            Color(0xFF1F123A),
+                            Color(0xFF070A16),
+                            Color(0xFF10122A),
+                            Color(0xFF191333),
                         ),
                     ),
                 )
-                // Soft upper-right moonlight bloom
                 val moonPos = Offset(size.width * 0.87f, size.height * 0.22f)
                 drawCircle(
                     brush = Brush.radialGradient(
-                        listOf(NazunaViolet.copy(alpha = 0.32f), NeonRose.copy(alpha = 0.08f), Color.Transparent),
+                        listOf(NazunaViolet.copy(alpha = 0.28f), NeonRose.copy(alpha = 0.07f), Color.Transparent),
                         center = moonPos,
-                        radius = size.height * 0.55f,
+                        radius = size.height * 0.56f,
                     ),
-                    radius = size.height * 0.55f,
+                    radius = size.height * 0.56f,
                     center = moonPos,
                 )
                 drawCircle(
-                    color = Color(0xFFF3EBFF).copy(alpha = 0.72f),
+                    color = Color(0xFFF3EBFF).copy(alpha = 0.78f),
                     radius = 7.5f * density,
                     center = moonPos,
                 )
                 drawCircle(
-                    color = Color(0xFF121030),
-                    radius = 6.2f * density,
+                    color = Color(0xFF0E1025),
+                    radius = 6.3f * density,
                     center = Offset(moonPos.x + 3.2f * density, moonPos.y - 1.5f * density),
                 )
-                // Tiny star glints
                 listOf(
                     0.09f to 0.18f, 0.21f to 0.12f, 0.36f to 0.20f,
                     0.51f to 0.14f, 0.66f to 0.19f, 0.75f to 0.11f,
                 ).forEachIndexed { idx, (fx, fy) ->
                     drawCircle(
-                        color = if (idx % 2 == 0) Color.White.copy(alpha = 0.5f) else VendingCyan.copy(alpha = 0.55f),
-                        radius = (if (idx % 3 == 0) 1.5f else 1.0f) * density,
+                        color = if (idx % 2 == 0) Color.White.copy(alpha = 0.45f) else VendingCyan.copy(alpha = 0.45f),
+                        radius = (if (idx % 3 == 0) 1.4f else 1.0f) * density,
                         center = Offset(size.width * fx, size.height * fy),
                     )
                 }
@@ -186,12 +187,11 @@ internal fun NeonSkylineCard(
                     val topY = groundY - h
                     val isSelected = idx == selectedIdx
                     val bodyColor = when {
-                        day.review == null -> Color(0xFF181D36).copy(alpha = if (isSelected) 0.95f else 0.65f)
-                        isSelected -> SurfaceElevated.copy(alpha = 0.98f)
-                        else -> Color(0xFF1A2040).copy(alpha = 0.92f)
+                        day.review == null -> Color(0xFF171C31).copy(alpha = if (isSelected) 0.95f else 0.65f)
+                        isSelected -> SurfaceHighest
+                        else -> Color(0xFF1B223C).copy(alpha = 0.94f)
                     }
 
-                    // Building tower
                     drawRoundRect(
                         color = bodyColor,
                         topLeft = Offset(x, topY),
@@ -200,19 +200,17 @@ internal fun NeonSkylineCard(
                     )
 
                     if (day.review != null) {
-                        // Neon rooftop sign strip
                         drawRect(
-                            color = day.accent.copy(alpha = if (isSelected) 1f else 0.78f),
+                            color = day.accent.copy(alpha = if (isSelected) 1f else 0.76f),
                             topLeft = Offset(x, topY),
-                            size = Size(barW, (if (isSelected) 3.2f else 2.2f) * density),
+                            size = Size(barW, (if (isSelected) 3f else 2f) * density),
                         )
-                        // Glowing windows along tower
                         val winW = (barW * 0.28f).coerceAtLeast(1.5f)
                         val winH = 2.2f * density
                         for (row in 0 until day.litWindows) {
                             val wy = topY + (6f + row * 6.5f) * density
                             if (wy + winH >= groundY - 2f * density) break
-                            val alpha = if (isSelected) 0.92f else 0.55f
+                            val alpha = if (isSelected) 0.92f else 0.52f
                             drawRect(
                                 color = day.accent.copy(alpha = alpha),
                                 topLeft = Offset(x + barW * 0.16f, wy),
@@ -220,7 +218,7 @@ internal fun NeonSkylineCard(
                             )
                             if ((row + idx) % 2 == 0) {
                                 drawRect(
-                                    color = Color(0xFFFFF4D6).copy(alpha = alpha * 0.85f),
+                                    color = Color(0xFFFFF4D6).copy(alpha = alpha * 0.80f),
                                     topLeft = Offset(x + barW * 0.56f, wy),
                                     size = Size(winW, winH),
                                 )
@@ -228,61 +226,74 @@ internal fun NeonSkylineCard(
                         }
                     }
                     if (isSelected) {
-                        // Vertical moonlight selection beam
                         drawRect(
-                            color = day.accent.copy(alpha = 0.16f),
+                            color = day.accent.copy(alpha = 0.14f),
                             topLeft = Offset(x - 1f, 0f),
                             size = Size(barW + 2f, groundY),
                         )
                     }
                 }
-                // Horizon street reflection line
                 drawLine(
-                    brush = Brush.horizontalGradient(listOf(VendingCyan.copy(alpha = 0.35f), NeonRose.copy(alpha = 0.5f), NazunaViolet.copy(alpha = 0.35f))),
+                    brush = Brush.horizontalGradient(
+                        listOf(BorderSubtle, NazunaViolet.copy(alpha = 0.45f), BorderSubtle),
+                    ),
                     start = Offset(0f, groundY),
                     end = Offset(size.width, groundY),
-                    strokeWidth = 1.2f * density,
+                    strokeWidth = 1f * density,
                 )
             }
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
         if (active != null) {
             val rev = active.review
-            Row(
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = BgObsidian.copy(alpha = 0.58f),
+                border = BorderStroke(0.75.dp, BorderSubtle),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(BgObsidian.copy(alpha = 0.55f))
-                    .then(if (rev != null) Modifier.clickable { onOpenReview(rev) } else Modifier)
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .clip(RoundedCornerShape(12.dp))
+                    .then(if (rev != null) Modifier.clickable { onOpenReview(rev) } else Modifier),
             ) {
-                NightBadge(
-                    label = NightCounter.formatEpisodeCode(active.nightNumber),
-                    accent = active.accent,
-                )
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = if (rev != null) {
-                            "${active.date} · ${rev.bloodFlavor.ifBlank { "已记入夜行档案" }}"
-                        } else {
-                            "${active.date} · 这晚没有留下全天复盘"
-                        },
-                        color = if (rev != null) TextPrimary else TextSecondary,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                Row(
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                ) {
+                    NightBadge(
+                        label = NightCounter.formatEpisodeCode(active.nightNumber),
+                        accent = active.accent,
                     )
-                    if (rev != null) {
-                        val spend = String.format(Locale.US, "%.2f", rev.totalExpense)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "支出 ¥$spend · 凌晨 ${rev.lateNightMinutes} 分 · 点此打开 ›",
-                            color = TextSecondary,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                            text = if (rev != null) {
+                                "${active.date} · ${rev.bloodFlavor.ifBlank { "已记入夜行档案" }}"
+                            } else {
+                                "${active.date} · 暂无全天复盘"
+                            },
+                            color = if (rev != null) TextPrimary else TextSecondary,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                        )
+                        if (rev != null) {
+                            val spend = String.format(Locale.US, "%.2f", rev.totalExpense)
+                            Text(
+                                text = "支出 ¥$spend · 凌晨 ${rev.lateNightMinutes} 分",
+                                color = TextSecondary,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    if (rev != null) {
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = TextMuted,
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }

@@ -14,48 +14,17 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.annotation.StringRes
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Forum
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.SpaceDashboard
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,21 +39,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import com.nazuna.nightbook.data.AppPrefs
 import com.nazuna.nightbook.data.BiweeklyManager
@@ -100,25 +60,25 @@ import com.nazuna.nightbook.review.SleepRoomHelper
 import com.nazuna.nightbook.review.SummaryScheduler
 import com.nazuna.nightbook.service.NightNotificationListener
 import com.nazuna.nightbook.service.NightWatchService
-import com.nazuna.nightbook.ui.SleepRoomOverlay
-import com.nazuna.nightbook.widget.NightbookWidgetProvider
 import com.nazuna.nightbook.ui.BeerGold
 import com.nazuna.nightbook.ui.BgObsidian
-import com.nazuna.nightbook.ui.BorderHairline
+import com.nazuna.nightbook.ui.BillImageDialog
 import com.nazuna.nightbook.ui.ExpandableActionMenu
 import com.nazuna.nightbook.ui.MidnightSkyBackdrop
 import com.nazuna.nightbook.ui.NazunaViolet
 import com.nazuna.nightbook.ui.NeonRose
-import com.nazuna.nightbook.ui.NightBadge
-import com.nazuna.nightbook.ui.SurfaceElevated
-import com.nazuna.nightbook.ui.SurfaceNight
-import com.nazuna.nightbook.ui.TextPrimary
-import com.nazuna.nightbook.ui.TextSecondary
-import com.nazuna.nightbook.ui.VendingCyan
-import com.nazuna.nightbook.ui.NightInk
 import com.nazuna.nightbook.ui.NightbookSlotImage
 import com.nazuna.nightbook.ui.NightbookTheme
 import com.nazuna.nightbook.ui.QuickBillDialog
+import com.nazuna.nightbook.ui.SleepRoomOverlay
+import com.nazuna.nightbook.ui.components.ChoiceSheetAction
+import com.nazuna.nightbook.ui.components.MainTab
+import com.nazuna.nightbook.ui.components.NeonNotice
+import com.nazuna.nightbook.ui.components.NightBottomDock
+import com.nazuna.nightbook.ui.components.NightBusyDialog
+import com.nazuna.nightbook.ui.components.NightChoiceSheet
+import com.nazuna.nightbook.ui.components.NightTopBar
+import com.nazuna.nightbook.ui.components.NightTopNotice
 import com.nazuna.nightbook.ui.rememberLocalClock
 import com.nazuna.nightbook.ui.screens.HomeScreen
 import com.nazuna.nightbook.ui.screens.NazunaChatScreen
@@ -127,6 +87,7 @@ import com.nazuna.nightbook.ui.screens.PhasedReviewSheet
 import com.nazuna.nightbook.ui.screens.RecordsScreen
 import com.nazuna.nightbook.ui.screens.SettingsScreen
 import com.nazuna.nightbook.ui.screens.TodoEditorDialog
+import com.nazuna.nightbook.widget.NightbookWidgetProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -273,161 +234,108 @@ class MainActivity : ComponentActivity() {
 
                     if (billImageUri != null && !recognizingImage && !quickExpenseRequested) {
                         val uri = requireNotNull(billImageUri)
-                        com.nazuna.nightbook.ui.BillImageDialog(
-                            uri = uri, crop = billCrop, candidates = billCandidates, error = billImageError,
+                        BillImageDialog(
+                            uri = uri,
+                            crop = billCrop,
+                            candidates = billCandidates,
+                            error = billImageError,
                             onCrop = { billCrop = it; billCandidates = emptyList() },
                             onDismiss = { billImageUri = null; billCandidates = emptyList() },
                             onRecognize = {
                                 startImageRecognition(uri, getString(R.string.screenshot_confirm_title), billImageChannel)
                             },
                             onChoose = { candidate ->
-                                openQuickBill(prefill = candidate, channel = billImageChannel,
-                                    title = getString(R.string.screenshot_confirm_title))
+                                openQuickBill(
+                                    prefill = candidate,
+                                    channel = billImageChannel,
+                                    title = getString(R.string.screenshot_confirm_title),
+                                )
                             },
                         )
                     }
 
                     if (recognizingImage) {
-                        AlertDialog(
-                            onDismissRequest = ::cancelImageRecognition,
-                            containerColor = SurfaceElevated,
-                            title = {
-                                Text(
-                                    text = stringResource(R.string.screenshot_analyzing_title),
-                                    color = NightInk.text,
-                                )
-                            },
-                            text = {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    CircularProgressIndicator(
-                                        color = NightInk.rose,
-                                        modifier = Modifier.size(22.dp),
-                                        strokeWidth = 2.dp,
-                                    )
-                                    Spacer(Modifier.width(12.dp))
-                                    Text(
-                                        text = stringResource(R.string.screenshot_analyzing),
-                                        color = NightInk.muted,
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                }
-                            },
-                            confirmButton = {
-                                TextButton(onClick = ::cancelImageRecognition) {
-                                    Text(stringResource(R.string.quick_cancel))
-                                }
-                            },
+                        NightBusyDialog(
+                            title = stringResource(R.string.screenshot_analyzing_title),
+                            message = stringResource(R.string.screenshot_analyzing),
+                            accent = NeonRose,
+                            onCancel = ::cancelImageRecognition,
                         )
                     }
 
                     if (tableParsing) {
-                        AlertDialog(
-                            onDismissRequest = {},
-                            containerColor = SurfaceElevated,
-                            title = { Text(stringResource(R.string.table_parsing_title), color = NightInk.text) },
-                            text = {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    CircularProgressIndicator(
-                                        color = NightInk.work,
-                                        modifier = Modifier.size(22.dp),
-                                        strokeWidth = 2.dp,
-                                    )
-                                    Spacer(Modifier.width(12.dp))
-                                    Text(
-                                        text = stringResource(R.string.table_parsing_message),
-                                        color = NightInk.muted,
-                                    )
-                                }
-                            },
-                            confirmButton = {},
+                        NightBusyDialog(
+                            title = stringResource(R.string.table_parsing_title),
+                            message = stringResource(R.string.table_parsing_message),
+                            accent = NazunaViolet,
                         )
                     }
 
                     imageChoiceUri?.let { uri ->
-                        AlertDialog(
-                            onDismissRequest = { imageChoiceUri = null },
-                            containerColor = SurfaceElevated,
-                            title = { Text(stringResource(R.string.image_choice_title), color = NightInk.text) },
-                            text = {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(
-                                        onClick = {
-                                            openChat(ChatAttachment(imageUri = uri))
-                                            imageChoiceUri = null
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Text(stringResource(R.string.image_send_to_chat))
-                                    }
-                                    Button(
-                                        onClick = {
-                                            imageChoiceUri = null
-                                            prepareBillImage(uri, getString(R.string.image_local_channel))
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Text(stringResource(R.string.image_recognize_bill))
-                                    }
-                                }
-                            },
-                            confirmButton = {},
-                            dismissButton = {
-                                TextButton(onClick = { imageChoiceUri = null }) {
-                                    Text(stringResource(R.string.quick_cancel))
-                                }
-                            },
+                        NightChoiceSheet(
+                            title = stringResource(R.string.image_choice_title),
+                            subtitle = "选择把这张图片交给七草荠的方式",
+                            actions = listOf(
+                                ChoiceSheetAction(
+                                    icon = Icons.Outlined.Forum,
+                                    title = stringResource(R.string.image_send_to_chat),
+                                    subtitle = "作为附件发送至彻夜对话",
+                                    accent = NeonRose,
+                                    onClick = {
+                                        openChat(ChatAttachment(imageUri = uri))
+                                        imageChoiceUri = null
+                                    },
+                                ),
+                                ChoiceSheetAction(
+                                    icon = Icons.AutoMirrored.Outlined.ReceiptLong,
+                                    title = stringResource(R.string.image_recognize_bill),
+                                    subtitle = "裁剪并识别金额、商户与支付状态",
+                                    accent = BeerGold,
+                                    onClick = {
+                                        imageChoiceUri = null
+                                        prepareBillImage(uri, getString(R.string.image_local_channel))
+                                    },
+                                ),
+                            ),
+                            onDismiss = { imageChoiceUri = null },
                         )
                     }
 
                     tableChoiceMd?.let { markdown ->
                         val name = tableChoiceName.orEmpty()
-                        AlertDialog(
-                            onDismissRequest = {
+                        NightChoiceSheet(
+                            title = stringResource(R.string.table_choice_title),
+                            subtitle = stringResource(R.string.table_choice_name, name),
+                            actions = listOf(
+                                ChoiceSheetAction(
+                                    icon = Icons.Outlined.Forum,
+                                    title = stringResource(R.string.table_send_to_chat),
+                                    subtitle = "带入对话窗口自由追问分析",
+                                    accent = NeonRose,
+                                    onClick = {
+                                        openChat(ChatAttachment(tableMd = markdown, tableName = name))
+                                        tableChoiceMd = null
+                                        tableChoiceName = null
+                                    },
+                                ),
+                                ChoiceSheetAction(
+                                    icon = Icons.Outlined.AutoAwesome,
+                                    title = stringResource(R.string.table_send_to_phase),
+                                    subtitle = "直接生成结构化工作表复盘与待办",
+                                    accent = NazunaViolet,
+                                    onClick = {
+                                        phaseReview = PhaseReviewInput(
+                                            tableMd = markdown,
+                                            tableName = name,
+                                        )
+                                        tableChoiceMd = null
+                                        tableChoiceName = null
+                                    },
+                                ),
+                            ),
+                            onDismiss = {
                                 tableChoiceMd = null
                                 tableChoiceName = null
-                            },
-                            containerColor = SurfaceElevated,
-                            title = { Text(stringResource(R.string.table_choice_title), color = NightInk.text) },
-                            text = {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(
-                                        text = stringResource(R.string.table_choice_name, name),
-                                        color = NightInk.muted,
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                    Button(
-                                        onClick = {
-                                            openChat(ChatAttachment(tableMd = markdown, tableName = name))
-                                            tableChoiceMd = null
-                                            tableChoiceName = null
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Text(stringResource(R.string.table_send_to_chat))
-                                    }
-                                    Button(
-                                        onClick = {
-                                            phaseReview = PhaseReviewInput(
-                                                tableMd = markdown,
-                                                tableName = name,
-                                            )
-                                            tableChoiceMd = null
-                                            tableChoiceName = null
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Text(stringResource(R.string.table_send_to_phase))
-                                    }
-                                }
-                            },
-                            confirmButton = {},
-                            dismissButton = {
-                                TextButton(onClick = {
-                                    tableChoiceMd = null
-                                    tableChoiceName = null
-                                }) {
-                                    Text(stringResource(R.string.quick_cancel))
-                                }
                             },
                         )
                     }
@@ -443,7 +351,7 @@ class MainActivity : ComponentActivity() {
                     }
 
                     if (phaseReview != null) {
-                        TopNotice(
+                        NightTopNotice(
                             notice = neonNotice,
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
@@ -560,7 +468,12 @@ class MainActivity : ComponentActivity() {
             )
             MidnightSkyBackdrop(Modifier.matchParentSize(), phase = nightPhase)
             Column(Modifier.fillMaxSize()) {
-                PageTitle(selected, nightPhase, sleepBarrierActive = prefs.sleepRoomActive, onOpenSleepRoom = { openSleepRoom() })
+                NightTopBar(
+                    tab = selected,
+                    phase = nightPhase,
+                    sleepBarrierActive = prefs.sleepRoomActive,
+                    onOpenSleepRoom = { openSleepRoom() },
+                )
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     if (chatVisited || chatVisible) {
                         val attachment = chatAttachment
@@ -622,7 +535,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                BottomNav(selected = selected, onSelect = ::selectTab)
+                NightBottomDock(selected = selected, onSelect = ::selectTab)
             }
             val hidesPlusMenu = chatVisible || sleepRoomOpen || phaseReview != null || quickExpenseRequested ||
                 billImageUri != null || recognizingImage || newTodoOpen || imageChoiceUri != null ||
@@ -648,257 +561,13 @@ class MainActivity : ComponentActivity() {
                     onExitSleep = ::exitSleepRoom,
                 )
             }
-            TopNotice(
+            NightTopNotice(
                 notice = notice,
-                modifier = Modifier.align(Alignment.TopCenter)
-                    .statusBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
             )
-        }
-    }
-
-    @Composable
-    private fun PageTitle(
-        tab: MainTab,
-        phase: NightPhase,
-        sleepBarrierActive: Boolean,
-        onOpenSleepRoom: () -> Unit,
-    ) {
-        val accent = when (tab) {
-            MainTab.BILLS -> BeerGold
-            MainTab.CHAT -> NeonRose
-            MainTab.NOTES -> VendingCyan
-            else -> NazunaViolet
-        }
-        val subtitle = when (tab) {
-            MainTab.HOME -> "CALL OF THE NIGHT · 彻夜手帐"
-            MainTab.BILLS -> "VENDING MACHINE · 啤酒基金"
-            MainTab.NOTES -> "MIDNIGHT JOURNAL · 漫游记录"
-            MainTab.CHAT -> "ROOFTOP TALK · 屋顶对谈"
-            MainTab.SETTINGS -> "NIGHT COVENANT · 契约设定"
-        }
-        val nightLabel = if (sleepBarrierActive) "☽ 陪睡屋结界中" else phase.badge
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            BgObsidian.copy(alpha = 0.92f),
-                            BgObsidian.copy(alpha = 0.65f),
-                        ),
-                    ),
-                )
-                .statusBarsPadding(),
-        ) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = subtitle,
-                        color = accent.copy(alpha = 0.85f),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
-                            letterSpacing = 1.4.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = stringResource(tab.labelRes),
-                        color = TextPrimary,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-                if (tab == MainTab.CHAT) {
-                    NightBadge("双档案实时生效", accent = NeonRose)
-                } else if (sleepBarrierActive) {
-                    NightBadge(
-                        nightLabel,
-                        modifier = Modifier.clickable(onClick = onOpenSleepRoom),
-                        accent = NazunaViolet,
-                    )
-                } else {
-                    NightBadge(nightLabel, accent = accent)
-                }
-            }
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(
-                                accent.copy(alpha = 0.55f),
-                                BorderHairline.copy(alpha = 0.4f),
-                                Color.Transparent,
-                            ),
-                        ),
-                    ),
-            )
-        }
-    }
-
-    @Composable
-    private fun TopNotice(notice: NeonNotice?, modifier: Modifier = Modifier) {
-        var displayedText by remember { mutableStateOf("") }
-        LaunchedEffect(notice) {
-            if (notice != null) displayedText = notice.text
-        }
-        AnimatedVisibility(
-            visible = notice != null,
-            modifier = modifier,
-            enter = fadeIn() + slideInVertically(initialOffsetY = { -it / 2 }),
-            exit = fadeOut() + slideOutVertically(targetOffsetY = { -it / 2 }),
-        ) {
-            val shape = RoundedCornerShape(22.dp)
-            Surface(
-                color = SurfaceElevated.copy(alpha = 0.96f),
-                shape = shape,
-                shadowElevation = 12.dp,
-                modifier = Modifier.border(
-                    1.dp,
-                    Brush.horizontalGradient(
-                        listOf(NeonRose.copy(alpha = 0.72f), NazunaViolet.copy(alpha = 0.58f)),
-                    ),
-                    shape,
-                ),
-            ) {
-                Row(
-                    modifier = Modifier.padding(start = 8.dp, end = 14.dp, top = 7.dp, bottom = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Image(
-                        painter = painterResource(R.drawable.avatar_nazuna),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .border(1.dp, NeonRose.copy(alpha = 0.7f), CircleShape),
-                    )
-                    Spacer(Modifier.width(9.dp))
-                    Column(modifier = Modifier.weight(1f, fill = false)) {
-                        Text(
-                            text = stringResource(R.string.brand_character),
-                            color = NeonRose,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.8.sp,
-                            ),
-                        )
-                        Text(
-                            text = displayedText,
-                            color = NightInk.text,
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    @Composable
-    private fun BottomNav(selected: MainTab, onSelect: (MainTab) -> Unit) {
-        val dockShape = RoundedCornerShape(26.dp)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Transparent, BgObsidian.copy(alpha = 0.92f)),
-                    ),
-                )
-                .navigationBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-        ) {
-            Surface(
-                shape = dockShape,
-                color = SurfaceNight.copy(alpha = 0.94f),
-                shadowElevation = 14.dp,
-                border = BorderStroke(
-                    1.dp,
-                    Brush.horizontalGradient(
-                        listOf(
-                            NazunaViolet.copy(alpha = 0.45f),
-                            NeonRose.copy(alpha = 0.45f),
-                            VendingCyan.copy(alpha = 0.35f),
-                        ),
-                    ),
-                ),
-            ) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .selectableGroup()
-                        .padding(horizontal = 6.dp, vertical = 6.dp),
-                ) {
-                    MainTab.entries.forEach { tab ->
-                        val active = tab == selected
-                        val accent = when (tab) {
-                            MainTab.BILLS -> BeerGold
-                            MainTab.CHAT -> NeonRose
-                            MainTab.NOTES -> VendingCyan
-                            else -> NazunaViolet
-                        }
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(18.dp))
-                                .selectable(selected = active, role = Role.Tab, onClick = { onSelect(tab) })
-                                .padding(vertical = 3.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            val pillShape = RoundedCornerShape(50)
-                            Box(
-                                modifier = Modifier
-                                    .width(48.dp)
-                                    .height(28.dp)
-                                    .clip(pillShape)
-                                    .background(
-                                        if (active) {
-                                            Brush.horizontalGradient(
-                                                listOf(accent.copy(alpha = 0.28f), accent.copy(alpha = 0.14f)),
-                                            )
-                                        } else {
-                                            Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
-                                        },
-                                    )
-                                    .then(
-                                        if (active) Modifier.border(0.8.dp, accent.copy(alpha = 0.6f), pillShape)
-                                        else Modifier,
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    tab.icon,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(19.dp),
-                                    tint = if (active) accent else TextSecondary,
-                                )
-                            }
-                            Text(
-                                stringResource(tab.labelRes),
-                                color = if (active) accent else TextSecondary,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
         }
     }
 
@@ -1226,16 +895,6 @@ class MainActivity : ComponentActivity() {
 private const val TAG = "MainActivity"
 
 private data class InitialBillDraft(val seed: String)
-
-private enum class MainTab(@StringRes val labelRes: Int, val icon: ImageVector) {
-    HOME(R.string.tab_home, Icons.Outlined.SpaceDashboard),
-    BILLS(R.string.tab_bills, Icons.AutoMirrored.Outlined.ReceiptLong),
-    NOTES(R.string.tab_notes, Icons.AutoMirrored.Outlined.MenuBook),
-    CHAT(R.string.tab_chat, Icons.Outlined.Forum),
-    SETTINGS(R.string.tab_settings, Icons.Outlined.Settings),
-}
-
-private data class NeonNotice(val id: Long, val text: String)
 
 private data class ChatAttachment(
     val imageUri: Uri? = null,

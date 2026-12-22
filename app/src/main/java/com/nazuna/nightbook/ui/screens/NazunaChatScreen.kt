@@ -5,10 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,34 +15,21 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -53,17 +37,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.nazuna.nightbook.R
 import com.nazuna.nightbook.data.AppPrefs
 import com.nazuna.nightbook.data.ChatMessageEntity
@@ -75,17 +51,10 @@ import com.nazuna.nightbook.review.ChatTurn
 import com.nazuna.nightbook.review.LlmReviewClient
 import com.nazuna.nightbook.review.NazunaMood
 import com.nazuna.nightbook.review.NightPhase
-import com.nazuna.nightbook.ui.DangerCrimson
-import com.nazuna.nightbook.ui.ModelSelectorBar
+import com.nazuna.nightbook.ui.BgObsidian
 import com.nazuna.nightbook.ui.NazunaViolet
 import com.nazuna.nightbook.ui.NeonRose
-import com.nazuna.nightbook.ui.NightBadge
-import com.nazuna.nightbook.ui.NightInk
-import com.nazuna.nightbook.ui.NightCard
-import com.nazuna.nightbook.ui.NightSectionHeader
-import com.nazuna.nightbook.ui.ThoughtDisclosure
-import com.nazuna.nightbook.ui.SurfaceElevated
-import com.nazuna.nightbook.ui.VendingCyan
+import com.nazuna.nightbook.ui.TextSecondary
 import com.nazuna.nightbook.ui.rememberLocalClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -94,13 +63,10 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 /**
- * Deep chat surface. Messages persist in Room by local date, legacy dates are browsable, and each
- * assistant turn exposes its native reasoning without injecting a second model call.
+ * Deep chat surface. Messages persist in Room by local date, legacy dates are browsable,
+ * and each assistant turn exposes native reasoning without injecting a second model call.
  */
 @Composable
 internal fun NazunaChatScreen(
@@ -118,7 +84,9 @@ internal fun NazunaChatScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
-    val today = rememberLocalClock().toLocalDate()
+    val clock = rememberLocalClock()
+    val today = clock.toLocalDate()
+    val nightPhase = remember(clock) { NightPhase.forHourMinute(clock.hour, clock.minute) }
     var lastToday by rememberSaveable { mutableStateOf(today.toString()) }
     var selectedDate by rememberSaveable { mutableStateOf(today.toString()) }
     var messages by remember { mutableStateOf<List<ChatMessageEntity>>(emptyList()) }
@@ -138,8 +106,6 @@ internal fun NazunaChatScreen(
     var streamingReasoning by remember { mutableStateOf("") }
     var liveMood by remember { mutableStateOf(NazunaMood.NORMAL) }
     var activeStreamJob by remember { mutableStateOf<Job?>(null) }
-    val clock = rememberLocalClock()
-    val nightPhase = remember(clock) { NightPhase.forHourMinute(clock.hour, clock.minute) }
     val isToday = selectedDate == today.toString()
 
     suspend fun loadMessages(date: String) {
@@ -148,9 +114,7 @@ internal fun NazunaChatScreen(
         loadingMessages = false
     }
 
-    LaunchedEffect(selectedDate) {
-        loadMessages(selectedDate)
-    }
+    LaunchedEffect(selectedDate) { loadMessages(selectedDate) }
     LaunchedEffect(today) {
         if (selectedDate == lastToday) selectedDate = today.toString()
         lastToday = today.toString()
@@ -186,13 +150,9 @@ internal fun NazunaChatScreen(
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val cached = withContext(Dispatchers.IO) {
-                    ImageUtils.cacheImage(appContext, uri)
-                }
+                val cached = withContext(Dispatchers.IO) { ImageUtils.cacheImage(appContext, uri) }
                 if (cached != null) {
-                    pendingImagePath?.let { oldPath ->
-                        runCatching { File(oldPath).delete() }
-                    }
+                    pendingImagePath?.let { oldPath -> runCatching { File(oldPath).delete() } }
                     pendingImagePath = cached.absolutePath
                     pendingTableMd = null
                     pendingTableName = null
@@ -212,9 +172,7 @@ internal fun NazunaChatScreen(
                 }.onSuccess {
                     pendingTableMd = it.markdown
                     pendingTableName = it.sourceName
-                    pendingImagePath?.let { oldPath ->
-                        runCatching { File(oldPath).delete() }
-                    }
+                    pendingImagePath?.let { oldPath -> runCatching { File(oldPath).delete() } }
                     pendingImagePath = null
                     onNotify(context.getString(R.string.chat_table_attached, it.sourceName))
                 }.onFailure {
@@ -439,78 +397,55 @@ internal fun NazunaChatScreen(
         }
     }
 
+    val persona = prefs.characterPersona
+    val headerPortrait = when {
+        liveMood == NazunaMood.BLUSH -> R.drawable.nazuna_face_blush
+        liveMood == NazunaMood.SMUG || liveMood == NazunaMood.DISDAIN -> R.drawable.nazuna_face_smug
+        sending -> R.drawable.nazuna_face_smug
+        else -> R.drawable.avatar_nazuna
+    }
+    val headerSubtitle = if (isToday) {
+        when {
+            sending -> "正在屋顶组织措辞…"
+            liveMood == NazunaMood.QUIET -> "天台安静陪着你"
+            liveMood == NazunaMood.BLUSH -> "别盯着看，转移话题了啊"
+            else -> nightPhase.chatSubtitle
+        }
+    } else {
+        stringResource(R.string.chat_history_subtitle, formatChatDate(selectedDate))
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(NightInk.midnight.copy(alpha = 0.72f))
+            .background(BgObsidian.copy(alpha = 0.68f))
             .imePadding(),
     ) {
-        val persona = prefs.characterPersona
-        val headerPortrait = when {
-            liveMood == NazunaMood.BLUSH -> R.drawable.nazuna_face_blush
-            liveMood == NazunaMood.SMUG || liveMood == NazunaMood.DISDAIN -> R.drawable.nazuna_face_smug
-            sending -> R.drawable.nazuna_face_smug
-            else -> R.drawable.avatar_nazuna
-        }
-        Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Image(
-                    painter = painterResource(headerPortrait),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .border(
-                            1.5.dp,
-                            if (liveMood == NazunaMood.BLUSH) NeonRose else NazunaViolet.copy(alpha = 0.75f),
-                            CircleShape,
-                        ),
-                )
-                NightSectionHeader(
-                    title = persona.name,
-                    subtitle = if (isToday) {
-                        when {
-                            sending -> "正在屋顶组织措辞…"
-                            liveMood == NazunaMood.QUIET -> "天台安静陪着你"
-                            liveMood == NazunaMood.BLUSH -> "别盯着看，转移话题了啊"
-                            else -> nightPhase.chatSubtitle
-                        }
-                    } else stringResource(R.string.chat_history_subtitle, formatChatDate(selectedDate)),
-                    accent = NeonRose,
-                    modifier = Modifier.weight(1f),
-                    trailing = {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            if (isToday && liveMood != NazunaMood.NORMAL) {
-                                NightBadge(liveMood.label, accent = if (liveMood == NazunaMood.BLUSH) NeonRose else VendingCyan)
-                            }
-                            TextButton(onClick = {
-                                scope.launch {
-                                    historyDates = withContext(Dispatchers.IO) { dao.chatDates() }
-                                    historyOpen = true
-                                }
-                            }) { Text(stringResource(R.string.chat_history), color = VendingCyan) }
-                        }
-                    },
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                key(visible) { ModelSelectorBar(prefs = prefs, modifier = Modifier.weight(1f)) }
-                if (!isToday) {
-                    TextButton(onClick = {
-                        selectedDate = today.toString()
-                        onNotify(context.getString(R.string.chat_back_today_done))
-                    }) {
-                        Text(stringResource(R.string.chat_back_today), color = NightInk.rose)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+        ) {
+            ChatHeaderStrip(
+                portraitRes = headerPortrait,
+                speakerName = persona.name,
+                subtitle = headerSubtitle,
+                isToday = isToday,
+                liveMood = liveMood,
+                prefs = prefs,
+                visible = visible,
+                onOpenHistory = {
+                    scope.launch {
+                        historyDates = withContext(Dispatchers.IO) { dao.chatDates() }
+                        historyOpen = true
                     }
-                }
-            }
-            Spacer(Modifier.height(6.dp))
+                },
+                onBackToday = {
+                    selectedDate = today.toString()
+                    onNotify(context.getString(R.string.chat_back_today_done))
+                },
+            )
+            Spacer(Modifier.height(8.dp))
 
             if (loadingMessages) {
                 Box(
@@ -519,39 +454,18 @@ internal fun NazunaChatScreen(
                         .fillMaxWidth(),
                     contentAlignment = Alignment.Center,
                 ) {
-                    CircularProgressIndicator(color = NightInk.rose)
+                    CircularProgressIndicator(color = NeonRose)
                 }
             } else {
                 LazyColumn(
                     modifier = Modifier.weight(1f),
                     state = listState,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(vertical = 6.dp),
                 ) {
                     if (messages.isEmpty()) {
                         item(key = "chat-greeting") {
-                            NightCard(accentStrip = NeonRose) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    Image(
-                                        painter = painterResource(R.drawable.nazuna_face_blush),
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(54.dp)
-                                            .clip(CircleShape)
-                                            .border(1.2.dp, NeonRose.copy(alpha = 0.65f), CircleShape),
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.ai_chat_greeting, persona.userAddress),
-                                        color = NightInk.text,
-                                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                            }
+                            ChatGreetingCard(persona.userAddress)
                         }
                     }
                     items(messages, key = { "chat-${it.timestamp}-${it.role}-${it.id}" }) { message ->
@@ -563,7 +477,7 @@ internal fun NazunaChatScreen(
                                         onNotify("回复已保存")
                                     }.onFailure { onNotify("保存失败，请重试。") }
                                 }
-                            }) { Text("回复尚未保存 · 重试") }
+                            }) { Text("回复尚未保存 · 重试", color = NeonRose) }
                         }
                         ChatBubble(
                             message = message,
@@ -596,7 +510,7 @@ internal fun NazunaChatScreen(
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.padding(start = 6.dp, top = 2.dp),
+                                    modifier = Modifier.padding(start = 8.dp, top = 4.dp),
                                 ) {
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(14.dp),
@@ -628,6 +542,8 @@ internal fun NazunaChatScreen(
                                             retry.imageData,
                                         )
                                     },
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(0.85.dp, NeonRose.copy(alpha = 0.5f)),
                                 ) {
                                     Text("上一条未接上话 · 点我重试发送", color = NeonRose)
                                 }
@@ -639,173 +555,65 @@ internal fun NazunaChatScreen(
 
             val previewImage = pendingImagePath?.let(::File)
             if (previewImage != null || pendingTableMd != null) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 6.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(SurfaceElevated)
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (previewImage != null) {
-                        AsyncImage(
-                            model = previewImage,
-                            contentDescription = null,
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(RoundedCornerShape(10.dp)),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    Text(
-                        text = pendingTableName?.let {
-                            stringResource(R.string.chat_table_preview, it)
-                        } ?: stringResource(R.string.chat_image_preview),
-                        color = NightInk.text,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    TextButton(onClick = {
+                ChatAttachmentPreview(
+                    previewImage = previewImage,
+                    pendingTableName = pendingTableName,
+                    onClear = {
                         previewImage?.delete()
                         pendingImagePath = null
                         pendingTableMd = null
                         pendingTableName = null
-                    }) {
-                        Text(stringResource(R.string.quick_cancel), color = NightInk.muted)
-                    }
-                }
+                    },
+                )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Box {
-                    Surface(
-                        shape = CircleShape,
-                        color = NightInk.card.copy(alpha = 0.94f),
-                        modifier = Modifier
-                            .size(46.dp)
-                            .border(1.dp, NightInk.rose.copy(alpha = 0.45f), CircleShape)
-                            .clickable(enabled = isToday) { attachMenuOpen = true },
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text("+", color = NightInk.rose, style = MaterialTheme.typography.titleLarge)
-                        }
-                    }
-                    DropdownMenu(
-                        expanded = attachMenuOpen,
-                        onDismissRequest = { attachMenuOpen = false },
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.chat_attach_image)) },
-                            onClick = {
-                                attachMenuOpen = false
-                                imagePicker.launch(
-                                    PickVisualMediaRequest(
-                                        ActivityResultContracts.PickVisualMedia.ImageOnly,
-                                    ),
-                                )
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.chat_attach_table)) },
-                            onClick = {
-                                attachMenuOpen = false
-                                tablePicker.launch(
-                                    arrayOf(
-                                        "text/csv",
-                                        "text/tab-separated-values",
-                                        "text/plain",
-                                        "text/markdown",
-                                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                        "application/octet-stream",
-                                    ),
-                                )
-                            },
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it.take(2_000) },
-                    enabled = isToday && !sending,
-                    modifier = Modifier.weight(1f),
-                    placeholder = { Text(stringResource(R.string.chat_input_hint)) },
-                    minLines = 1,
-                    maxLines = 4,
-                    shape = RoundedCornerShape(18.dp),
-                )
-                if (sending) {
-                    OutlinedButton(
-                        onClick = { activeStreamJob?.cancel() },
-                        shape = RoundedCornerShape(18.dp),
-                        border = BorderStroke(1.dp, DangerCrimson.copy(alpha = 0.7f)),
-                    ) {
-                        Text("停止", color = DangerCrimson)
-                    }
-                } else {
-                    Button(
-                        onClick = ::send,
-                        enabled = isToday &&
-                            (input.isNotBlank() || pendingImagePath != null || pendingTableMd != null),
-                        shape = RoundedCornerShape(18.dp),
-                    ) {
-                        Text(stringResource(R.string.chat_send))
-                    }
-                }
-            }
+            ChatComposerBar(
+                input = input,
+                onInputChange = { input = it },
+                isToday = isToday,
+                sending = sending,
+                canSend = isToday && (input.isNotBlank() || pendingImagePath != null || pendingTableMd != null),
+                attachMenuOpen = attachMenuOpen,
+                onAttachMenuChange = { attachMenuOpen = it },
+                onPickImage = {
+                    imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
+                onPickTable = {
+                    tablePicker.launch(
+                        arrayOf(
+                            "text/csv",
+                            "text/tab-separated-values",
+                            "text/plain",
+                            "text/markdown",
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            "application/octet-stream",
+                        ),
+                    )
+                },
+                onSend = ::send,
+                onStop = { activeStreamJob?.cancel() },
+            )
+
             if (!isToday) {
                 Text(
                     text = stringResource(R.string.chat_history_readonly),
-                    color = NightInk.muted,
+                    color = TextSecondary,
                     style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(top = 5.dp),
+                    modifier = Modifier.padding(top = 6.dp, start = 4.dp),
                 )
             }
         }
     }
 
     if (historyOpen) {
-        AlertDialog(
-            onDismissRequest = { historyOpen = false },
-            containerColor = NightInk.card.copy(alpha = 1f),
-            title = { Text(stringResource(R.string.chat_history_title), color = NightInk.text) },
-            text = {
-                if (historyDates.isEmpty()) {
-                    Text(stringResource(R.string.chat_history_empty), color = NightInk.muted)
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .heightIn(max = 420.dp)
-                            .verticalScroll(rememberScrollState()),
-                    ) {
-                        historyDates.take(30).forEach { date ->
-                            Text(
-                                text = formatChatDate(date),
-                                color = if (date == selectedDate) NightInk.rose else NightInk.text,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        selectedDate = date
-                                        historyOpen = false
-                                    }
-                                    .padding(vertical = 11.dp),
-                            )
-                        }
-                    }
-                }
+        ChatHistorySheet(
+            historyDates = historyDates,
+            selectedDate = selectedDate,
+            onSelectDate = { date ->
+                selectedDate = date
+                historyOpen = false
             },
-            confirmButton = {
-                TextButton(onClick = { historyOpen = false }) {
-                    Text(stringResource(R.string.quick_cancel), color = NightInk.muted)
-                }
-            },
+            onDismiss = { historyOpen = false },
         )
     }
 }
@@ -817,110 +625,3 @@ private data class FailedChatTurn(
     val tableMd: String?,
     val imageData: String?,
 )
-
-@Composable
-private fun ChatBubble(
-    message: ChatMessageEntity,
-    speakerName: String,
-    extracting: Boolean,
-    extracted: Boolean,
-    onExtractTodo: () -> Unit,
-    showExtractAction: Boolean = true,
-) {
-    val fromUser = message.role == "user"
-    val bubbleShape = RoundedCornerShape(
-        topStart = 18.dp,
-        topEnd = 18.dp,
-        bottomStart = if (fromUser) 18.dp else 5.dp,
-        bottomEnd = if (fromUser) 5.dp else 18.dp,
-    )
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (fromUser) Arrangement.End else Arrangement.Start,
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        if (!fromUser) {
-            Image(
-                painter = painterResource(R.drawable.avatar_nazuna),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .padding(end = 7.dp, bottom = 2.dp)
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .border(1.dp, NazunaViolet.copy(alpha = 0.65f), CircleShape),
-            )
-        }
-        Surface(
-            modifier = Modifier.widthIn(max = 310.dp),
-            shape = bubbleShape,
-            color = if (fromUser) {
-                NeonRose.copy(alpha = 0.22f)
-            } else {
-                NightInk.card.copy(alpha = 0.92f)
-            },
-            border = BorderStroke(
-                0.9.dp,
-                if (fromUser) {
-                    Brush.horizontalGradient(listOf(NeonRose.copy(alpha = 0.55f), NazunaViolet.copy(alpha = 0.4f)))
-                } else {
-                    Brush.horizontalGradient(listOf(NazunaViolet.copy(alpha = 0.55f), VendingCyan.copy(alpha = 0.28f)))
-                },
-            ),
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp)) {
-                if (!fromUser) {
-                    Text(
-                        text = speakerName,
-                        color = NeonRose,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.6.sp,
-                        ),
-                    )
-                    Spacer(Modifier.height(3.dp))
-                }
-                if (message.attachmentLabel.isNotBlank()) {
-                    Text(
-                        text = message.attachmentLabel,
-                        color = VendingCyan,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                }
-                Text(
-                    text = message.content,
-                    color = NightInk.text,
-                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
-                )
-                if (!fromUser) {
-                    ThoughtDisclosure(text = message.reasoningContent)
-                    if (showExtractAction) {
-                        TextButton(
-                            onClick = onExtractTodo,
-                            enabled = !extracting && !extracted,
-                            contentPadding = PaddingValues(0.dp),
-                        ) {
-                            Text(
-                                text = when {
-                                    extracted -> stringResource(R.string.chat_extracted)
-                                    extracting -> stringResource(R.string.chat_extracting)
-                                    else -> stringResource(R.string.chat_extract_todo)
-                                },
-                                color = if (extracted) NightInk.muted else NightInk.healthy,
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun formatChatDate(date: String): String = runCatching {
-    LocalDate.parse(date).format(
-        DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.SIMPLIFIED_CHINESE),
-    )
-}.getOrDefault(date)

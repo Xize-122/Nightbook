@@ -4,9 +4,8 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,12 +23,21 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.TableChart
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -45,36 +53,50 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nazuna.nightbook.R
 import com.nazuna.nightbook.data.AppPrefs
 import com.nazuna.nightbook.data.NightbookDatabase
+import com.nazuna.nightbook.data.ReviewTodoMatcher
 import com.nazuna.nightbook.data.TableFileParser
 import com.nazuna.nightbook.data.TodoEntity
-import com.nazuna.nightbook.data.ReviewTodoMatcher
-import androidx.compose.material3.AlertDialog
-import kotlinx.coroutines.CancellationException
 import com.nazuna.nightbook.review.LlmReviewClient
 import com.nazuna.nightbook.review.PhasedReviewResult
+import com.nazuna.nightbook.ui.BgObsidian
+import com.nazuna.nightbook.ui.BorderHairline
+import com.nazuna.nightbook.ui.BorderSubtle
 import com.nazuna.nightbook.ui.ModelSelectorBar
-import com.nazuna.nightbook.ui.NightInk
+import com.nazuna.nightbook.ui.NazunaViolet
+import com.nazuna.nightbook.ui.NeonRose
+import com.nazuna.nightbook.ui.NightBadge
 import com.nazuna.nightbook.ui.NightCard
+import com.nazuna.nightbook.ui.NightSectionHeader
 import com.nazuna.nightbook.ui.SectionKicker
+import com.nazuna.nightbook.ui.SurfaceElevated
+import com.nazuna.nightbook.ui.TextMuted
+import com.nazuna.nightbook.ui.TextPrimary
+import com.nazuna.nightbook.ui.TextSecondary
 import com.nazuna.nightbook.ui.ThoughtDisclosure
+import com.nazuna.nightbook.ui.VendingCyan
+import com.nazuna.nightbook.ui.components.NightDialog
+import com.nazuna.nightbook.ui.components.NightDivider
+import com.nazuna.nightbook.ui.components.NightInfoBanner
+import com.nazuna.nightbook.ui.components.nightChipBorder
+import com.nazuna.nightbook.ui.components.nightChipColors
+import com.nazuna.nightbook.ui.components.nightPrimaryButtonColors
+import com.nazuna.nightbook.ui.components.nightTextFieldColors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -97,8 +119,7 @@ internal fun resolveMorningStartMillis(nowMillis: Long, zone: ZoneId): Long {
 }
 
 /**
- * A full-height glass sheet used both by the notification action and the records/manual entry.
- * Results are persisted to phased_reviews so the records page can show them later.
+ * Full-height editorial sheet for phased & workbook reviews.
  */
 @Composable
 internal fun PhasedReviewSheet(
@@ -159,10 +180,8 @@ internal fun PhasedReviewSheet(
             PHASE_MORNING -> resolveMorningStartMillis(end, zone)
             PHASE_TODAY -> LocalDate.now().atStartOfDay(zone).toInstant().toEpochMilli()
             else -> {
-                val parsedStart = runCatching { LocalDateTime.parse(customStart, PHASE_INPUT_FORMAT) }
-                    .getOrNull()
-                val parsedEnd = runCatching { LocalDateTime.parse(customEnd, PHASE_INPUT_FORMAT) }
-                    .getOrNull()
+                val parsedStart = runCatching { LocalDateTime.parse(customStart, PHASE_INPUT_FORMAT) }.getOrNull()
+                val parsedEnd = runCatching { LocalDateTime.parse(customEnd, PHASE_INPUT_FORMAT) }.getOrNull()
                 if (parsedStart == null || parsedEnd == null) {
                     onNotify(context.getString(R.string.phase_custom_invalid))
                     return null
@@ -244,23 +263,14 @@ internal fun PhasedReviewSheet(
                 onNotify(context.getString(R.string.common_operation_failed))
             }
         }
-        AlertDialog(
-            onDismissRequest = { if (!saving) taskToConfirm = null },
-            title = { Text(draft.title) },
-            text = {
-                Column {
-                    TodoDateChoices(LocalDate.now(zone), date) { if (!saving) date = it }
-                    match?.let {
-                        Text(
-                            if (it.duplicate) "已有相同待办「${it.existing.title}」" else ReviewTodoMatcher.note(it.existing),
-                            color = NightInk.muted, style = MaterialTheme.typography.labelSmall,
-                        )
-                    }
-                }
-            },
+        NightDialog(
+            title = draft.title,
+            onDismiss = { if (!saving) taskToConfirm = null },
             confirmButton = {
-                TextButton(
+                Button(
                     enabled = checked && !saving && date.isNotBlank() && match?.duplicate != true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = nightPrimaryButtonColors(NazunaViolet),
                     onClick = {
                         saving = true
                         scope.launch {
@@ -281,220 +291,287 @@ internal fun PhasedReviewSheet(
                     },
                 ) { Text("确认添加") }
             },
-            dismissButton = { TextButton(onClick = { taskToConfirm = null }, enabled = !saving) { Text("取消") } },
-        )
+            dismissButton = {
+                TextButton(onClick = { taskToConfirm = null }, enabled = !saving) {
+                    Text("取消", color = TextSecondary)
+                }
+            },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TodoDateChoices(LocalDate.now(zone), date) { if (!saving) date = it }
+                match?.let {
+                    Text(
+                        if (it.duplicate) "已有相同待办「${it.existing.title}」" else ReviewTodoMatcher.note(it.existing),
+                        color = TextSecondary,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
+        }
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(NightInk.midnight.copy(alpha = 0.985f))
+            .background(BgObsidian.copy(alpha = 0.99f))
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding(),
     ) {
-        Column(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onClose, contentPadding = PaddingValues(horizontal = 4.dp)) {
-                    Text("‹", color = NightInk.text, style = MaterialTheme.typography.headlineSmall)
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (attachedTableMd == null) stringResource(R.string.phase_title) else "工作表复盘",
-                        color = NightInk.text,
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
-                    )
-                }
-                TextButton(onClick = onClose) {
-                    Text(stringResource(R.string.ai_close), color = NightInk.muted)
-                }
-            }
-            Spacer(Modifier.height(4.dp))
-            ModelSelectorBar(prefs = prefs)
-            Spacer(Modifier.height(8.dp))
-
-            if (result == null) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState()),
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = SurfaceElevated,
+                    border = BorderStroke(0.75.dp, BorderSubtle),
                 ) {
-                    if (attachedTableMd == null) NightCard(Modifier.fillMaxWidth()) {
-                        Text("复盘时段", color = NightInk.text, style = MaterialTheme.typography.titleMedium)
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        ) {
-                            FilterChip(
-                                selected = rangeMode == PHASE_LAST_2H,
-                                onClick = { rangeMode = PHASE_LAST_2H },
-                                label = { Text(stringResource(R.string.phase_range_2h)) },
-                            )
-                            FilterChip(
-                                selected = rangeMode == PHASE_MORNING,
-                                onClick = { rangeMode = PHASE_MORNING },
-                                label = { Text(stringResource(R.string.phase_range_morning)) },
-                            )
-                            FilterChip(
-                                selected = rangeMode == PHASE_TODAY,
-                                onClick = { rangeMode = PHASE_TODAY },
-                                label = { Text(stringResource(R.string.phase_range_today)) },
-                            )
-                            FilterChip(
-                                selected = rangeMode == PHASE_CUSTOM,
-                                onClick = { rangeMode = PHASE_CUSTOM },
-                                label = { Text(stringResource(R.string.phase_range_custom)) },
-                            )
-                        }
-                        if (rangeMode == PHASE_CUSTOM) {
-                            Spacer(Modifier.height(8.dp))
-                            OutlinedTextField(
-                                value = customStart,
-                                onValueChange = { customStart = it.take(20) },
-                                label = { Text(stringResource(R.string.phase_custom_start)) },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            OutlinedTextField(
-                                value = customEnd,
-                                onValueChange = { customEnd = it.take(20) },
-                                label = { Text(stringResource(R.string.phase_custom_end)) },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    if (attachedTableName != null) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(NightInk.work.copy(alpha = 0.09f))
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.phase_table_preview, attachedTableName.orEmpty()),
-                                color = NightInk.work,
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.weight(1f),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            TextButton(onClick = {
-                                attachedTableMd = null
-                                attachedTableName = null
-                            }) {
-                                Text(stringResource(R.string.quick_cancel), color = NightInk.muted)
-                            }
-                        }
-                    } else {
-                        TextButton(
-                            onClick = {
-                                tablePicker.launch(
-                                    arrayOf(
-                                        "text/csv",
-                                        "text/tab-separated-values",
-                                        "text/plain",
-                                        "text/markdown",
-                                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                        "application/octet-stream",
-                                    ),
-                                )
-                            },
-                            contentPadding = PaddingValues(0.dp),
-                        ) {
-                            Text(stringResource(R.string.phase_attach_table), color = NightInk.work)
-                        }
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    Button(
-                        onClick = ::runReview,
-                        enabled = !loading,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                    ) {
-                        Text(if (attachedTableMd == null) stringResource(R.string.phase_start) else "开始工作表复盘")
-                    }
-                    if (loading) {
-                        Spacer(Modifier.height(18.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(22.dp),
-                                color = NightInk.rose,
-                                strokeWidth = 2.dp,
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = stringResource(R.string.phase_loading),
-                                color = NightInk.muted,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(20.dp))
-                }
-            } else {
-                val current = result!!
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    ThoughtDisclosure(text = current.reasoningContent)
-                    effectiveWindow?.let {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = stringResource(R.string.phase_effective_window, it),
-                            color = NightInk.work,
-                            style = MaterialTheme.typography.labelSmall,
+                    IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "返回",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(19.dp),
                         )
                     }
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = current.summary,
-                        color = NightInk.text,
-                        style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 24.sp),
+                }
+                Text(
+                    text = if (attachedTableMd == null) stringResource(R.string.phase_title) else "工作表复盘",
+                    color = TextPrimary,
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.ai_close),
+                        tint = TextSecondary,
+                        modifier = Modifier.size(20.dp),
                     )
-                    Spacer(Modifier.height(14.dp))
-                    PhaseColumn(
-                        title = stringResource(R.string.phase_immediate),
-                        color = NightInk.rose,
-                        items = current.immediateDrafts,
-                        titleFor = { it.title },
-                        added = addedTasks,
-                        onAdd = { taskToConfirm = it },
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    PhaseColumn(
-                        title = stringResource(R.string.phase_later),
-                        color = NightInk.life,
-                        items = current.laterDrafts,
-                        titleFor = { it.title },
-                        added = addedTasks,
-                        onAdd = { taskToConfirm = it },
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    PhaseColumn(
-                        title = stringResource(R.string.phase_info),
-                        color = NightInk.muted,
-                        items = current.infoOnly,
-                        titleFor = { it },
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                }
+            }
+            NightDivider()
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
+            ) {
+                ModelSelectorBar(prefs = prefs)
+                Spacer(Modifier.height(12.dp))
+
+                if (result == null) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        if (attachedTableMd == null) {
+                            NightCard(Modifier.fillMaxWidth()) {
+                                NightSectionHeader("选择复盘时段", accent = NazunaViolet)
+                                Spacer(Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                ) {
+                                    listOf(
+                                        PHASE_LAST_2H to stringResource(R.string.phase_range_2h),
+                                        PHASE_MORNING to stringResource(R.string.phase_range_morning),
+                                        PHASE_TODAY to stringResource(R.string.phase_range_today),
+                                        PHASE_CUSTOM to stringResource(R.string.phase_range_custom),
+                                    ).forEach { (mode, label) ->
+                                        FilterChip(
+                                            selected = rangeMode == mode,
+                                            onClick = { rangeMode = mode },
+                                            label = { Text(label) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = nightChipColors(NazunaViolet),
+                                            border = nightChipBorder(rangeMode == mode, NazunaViolet),
+                                        )
+                                    }
+                                }
+                                if (rangeMode == PHASE_CUSTOM) {
+                                    Spacer(Modifier.height(10.dp))
+                                    OutlinedTextField(
+                                        value = customStart,
+                                        onValueChange = { customStart = it.take(20) },
+                                        label = { Text(stringResource(R.string.phase_custom_start)) },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = nightTextFieldColors(NazunaViolet),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    OutlinedTextField(
+                                        value = customEnd,
+                                        onValueChange = { customEnd = it.take(20) },
+                                        label = { Text(stringResource(R.string.phase_custom_end)) },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = nightTextFieldColors(NazunaViolet),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            }
+                        }
+
+                        if (attachedTableName != null) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = NazunaViolet.copy(alpha = 0.10f),
+                                border = BorderStroke(0.75.dp, NazunaViolet.copy(alpha = 0.28f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(Icons.Outlined.TableChart, contentDescription = null, tint = NazunaViolet, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = stringResource(R.string.phase_table_preview, attachedTableName.orEmpty()),
+                                        color = NazunaViolet,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    TextButton(onClick = {
+                                        attachedTableMd = null
+                                        attachedTableName = null
+                                    }) {
+                                        Text(stringResource(R.string.quick_cancel), color = TextSecondary)
+                                    }
+                                }
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = {
+                                    tablePicker.launch(
+                                        arrayOf(
+                                            "text/csv",
+                                            "text/tab-separated-values",
+                                            "text/plain",
+                                            "text/markdown",
+                                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                            "application/octet-stream",
+                                        ),
+                                    )
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(0.85.dp, BorderSubtle),
+                            ) {
+                                Icon(Icons.Outlined.TableChart, contentDescription = null, tint = NazunaViolet, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.phase_attach_table), color = NazunaViolet)
+                            }
+                        }
+
                         Button(
                             onClick = ::runReview,
                             enabled = !loading,
-                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = nightPrimaryButtonColors(NazunaViolet),
                         ) {
-                            Text(stringResource(R.string.phase_retry))
+                            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (attachedTableMd == null) stringResource(R.string.phase_start) else "开始工作表复盘")
                         }
-                        TextButton(onClick = onClose) {
-                            Text(stringResource(R.string.ai_close), color = NightInk.muted)
+
+                        if (loading) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    color = NeonRose,
+                                    strokeWidth = 2.dp,
+                                )
+                                Text(
+                                    text = stringResource(R.string.phase_loading),
+                                    color = TextSecondary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
                         }
+                    }
+                } else {
+                    val current = result!!
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        ThoughtDisclosure(text = current.reasoningContent)
+                        effectiveWindow?.let {
+                            NightInfoBanner(
+                                text = stringResource(R.string.phase_effective_window, it),
+                                accent = VendingCyan,
+                            )
+                        }
+                        NightCard(Modifier.fillMaxWidth()) {
+                            Text(
+                                text = current.summary,
+                                color = TextPrimary,
+                                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp),
+                            )
+                        }
+                        PhaseColumn(
+                            title = stringResource(R.string.phase_immediate),
+                            color = NeonRose,
+                            items = current.immediateDrafts,
+                            titleFor = { it.title },
+                            added = addedTasks,
+                            onAdd = { taskToConfirm = it },
+                        )
+                        PhaseColumn(
+                            title = stringResource(R.string.phase_later),
+                            color = NazunaViolet,
+                            items = current.laterDrafts,
+                            titleFor = { it.title },
+                            added = addedTasks,
+                            onAdd = { taskToConfirm = it },
+                        )
+                        PhaseColumn(
+                            title = stringResource(R.string.phase_info),
+                            color = TextSecondary,
+                            items = current.infoOnly,
+                            titleFor = { it },
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Button(
+                                onClick = ::runReview,
+                                enabled = !loading,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = nightPrimaryButtonColors(NazunaViolet),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(stringResource(R.string.phase_retry))
+                            }
+                            OutlinedButton(
+                                onClick = onClose,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(0.85.dp, BorderHairline),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(stringResource(R.string.ai_close), color = TextSecondary)
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
                     }
                 }
             }
@@ -511,24 +588,20 @@ private fun <T> PhaseColumn(
     added: Set<T> = emptySet(),
     onAdd: ((T) -> Unit)? = null,
 ) {
-    NightCard {
+    NightCard(Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             SectionKicker(title, color)
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = items.size.toString(),
-                color = NightInk.muted,
-                style = MaterialTheme.typography.labelSmall,
-            )
+            NightBadge(label = items.size.toString(), accent = color)
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         if (items.isEmpty()) {
             Text(
                 text = stringResource(R.string.ai_phase_empty),
-                color = NightInk.muted,
+                color = TextMuted,
                 style = MaterialTheme.typography.bodySmall,
             )
         } else {
@@ -541,15 +614,15 @@ private fun <T> PhaseColumn(
                 ) {
                     Text(
                         text = stringResource(R.string.ai_phase_bullet, titleFor(item)),
-                        color = NightInk.text,
-                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
+                        color = TextPrimary,
+                        style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.weight(1f),
                     )
                     if (onAdd != null) {
                         TextButton(
                             onClick = { onAdd(item) },
                             enabled = item !in added,
-                            contentPadding = PaddingValues(horizontal = 4.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                         ) {
                             Text(
                                 text = if (item in added) {
@@ -557,7 +630,7 @@ private fun <T> PhaseColumn(
                                 } else {
                                     stringResource(R.string.phase_add_todo)
                                 },
-                                color = if (item in added) NightInk.muted else color,
+                                color = if (item in added) TextMuted else color,
                                 style = MaterialTheme.typography.labelSmall,
                             )
                         }
@@ -570,8 +643,8 @@ private fun <T> PhaseColumn(
 
 private fun formatPhaseWindow(startMillis: Long, endMillis: Long, zone: ZoneId): String {
     val formatter = DateTimeFormatter.ofPattern("M月d日 HH:mm", Locale.SIMPLIFIED_CHINESE)
-    val start = java.time.Instant.ofEpochMilli(startMillis).atZone(zone)
-    val end = java.time.Instant.ofEpochMilli(endMillis).atZone(zone)
+    val start = Instant.ofEpochMilli(startMillis).atZone(zone)
+    val end = Instant.ofEpochMilli(endMillis).atZone(zone)
     return if (start.toLocalDate() == end.toLocalDate()) {
         "${start.format(formatter)} – ${end.format(DateTimeFormatter.ofPattern("HH:mm", Locale.SIMPLIFIED_CHINESE))}"
     } else {

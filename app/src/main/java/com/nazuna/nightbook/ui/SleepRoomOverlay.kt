@@ -17,8 +17,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.NotificationsPaused
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -38,7 +41,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,6 +48,7 @@ import com.nazuna.nightbook.R
 import com.nazuna.nightbook.data.AppPrefs
 import com.nazuna.nightbook.review.SleepRoomHelper
 import com.nazuna.nightbook.service.NightNotificationListener
+import com.nazuna.nightbook.ui.components.nightTonalButtonColors
 import kotlinx.coroutines.delay
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -96,11 +99,10 @@ internal fun SleepRoomOverlay(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    listOf(Color(0xFF020308), Color(0xFF070917), Color(0xFF03040A)),
+                    listOf(Color(0xFF03040A), Color(0xFF080B18), Color(0xFF04050C)),
                 ),
             ),
     ) {
-        // Softly dimmed Nazuna silhouette in lower corner
         Image(
             painter = painterResource(R.drawable.nazuna_stand),
             contentDescription = null,
@@ -108,8 +110,8 @@ internal fun SleepRoomOverlay(
             alignment = Alignment.TopCenter,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .size(width = 190.dp, height = 310.dp)
-                .alpha(0.24f),
+                .size(width = 196.dp, height = 320.dp)
+                .alpha(0.20f),
         )
 
         Column(
@@ -117,31 +119,45 @@ internal fun SleepRoomOverlay(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 20.dp),
+                .padding(horizontal = 24.dp, vertical = 22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                NightBadge(
-                    label = if (listenerAlive) "☽ 陪睡屋 · 夜间结界已开启" else "☽ 陪睡屋 · 护眼休眠",
-                    accent = NazunaViolet,
-                )
-                Spacer(Modifier.height(20.dp))
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = NazunaViolet.copy(alpha = 0.12f),
+                    border = BorderStroke(0.75.dp, NazunaViolet.copy(alpha = 0.28f)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Bedtime,
+                            contentDescription = null,
+                            tint = NazunaViolet,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = if (listenerAlive) "陪睡屋 · 夜间结界已开启" else "陪睡屋 · 护眼休眠",
+                            color = NazunaViolet,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
                 Text(
                     text = clockText,
-                    color = TextPrimary.copy(alpha = 0.88f),
-                    style = MaterialTheme.typography.displayLarge.copy(
-                        fontSize = 62.sp,
-                        fontWeight = FontWeight.ExtraLight,
-                        fontFeatureSettings = "tnum",
-                        letterSpacing = 2.sp,
-                    ),
+                    color = TextPrimary.copy(alpha = 0.90f),
+                    style = MaterialTheme.typography.displayLarge.copy(fontSize = 64.sp),
                 )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
                 Text(
                     text = if (elapsedMinutes > 0) "已安静躺了 $elapsedMinutes 分钟" else "放下手机，剩下的事明早再说",
                     color = TextMuted,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.bodySmall,
                 )
             }
 
@@ -153,26 +169,26 @@ internal fun SleepRoomOverlay(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .clickable { lineIndex++ },
-                    shape = RoundedCornerShape(18.dp),
-                    color = Color(0xFF0D1124).copy(alpha = 0.78f),
-                    border = BorderStroke(0.9.dp, NazunaViolet.copy(alpha = 0.35f)),
+                    shape = RoundedCornerShape(20.dp),
+                    color = SurfaceNight.copy(alpha = 0.80f),
+                    border = BorderStroke(0.85.dp, BorderSubtle),
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
                             text = SleepRoomHelper.lineForIndex(lineIndex, userAddress),
-                            color = TextPrimary.copy(alpha = 0.88f),
-                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 24.sp),
+                            color = TextPrimary.copy(alpha = 0.90f),
+                            style = MaterialTheme.typography.bodyLarge,
                             textAlign = TextAlign.Center,
                         )
                         Text(
-                            text = "轻点换一句（零 Token）",
-                            color = TextMuted.copy(alpha = 0.75f),
+                            text = "轻点换一句 · 零 Token",
+                            color = TextMuted,
                             style = MaterialTheme.typography.labelSmall,
                         )
                     }
@@ -181,7 +197,7 @@ internal fun SleepRoomOverlay(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(16.dp))
                         .clickable {
                             val currentIdx = wakeChoices.indexOfFirst { it.first == wakeHour && it.second == wakeMinute }
                             val next = wakeChoices[(currentIdx + 1) % wakeChoices.size]
@@ -190,21 +206,27 @@ internal fun SleepRoomOverlay(
                             prefs.sleepWakeHour = wakeHour
                             prefs.sleepWakeMinute = wakeMinute
                         },
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFF0B0F20).copy(alpha = 0.75f),
-                    border = BorderStroke(0.8.dp, BorderHairline.copy(alpha = 0.6f)),
+                    shape = RoundedCornerShape(16.dp),
+                    color = BgNightDeep.copy(alpha = 0.82f),
+                    border = BorderStroke(0.8.dp, BorderSubtle),
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(horizontal = 14.dp, vertical = 13.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Column(Modifier.weight(1f)) {
+                        Icon(
+                            imageVector = Icons.Outlined.NotificationsPaused,
+                            contentDescription = null,
+                            tint = VendingCyan,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = "工作通知暂缓至明早 $wakeLabel（点此切换）",
-                                color = VendingCyan.copy(alpha = 0.9f),
+                                color = VendingCyan,
                                 style = MaterialTheme.typography.labelMedium,
                             )
                             Text(
@@ -228,14 +250,16 @@ internal fun SleepRoomOverlay(
                 OutlinedButton(
                     onClick = onMinimize,
                     modifier = Modifier.weight(1f),
-                    border = BorderStroke(1.dp, BorderHairline),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(0.85.dp, BorderHairline),
                 ) {
                     Text("切回手帐", color = TextSecondary)
                 }
                 Button(
                     onClick = onExitSleep,
-                    modifier = Modifier.weight(1.2f),
-                    colors = ButtonDefaults.buttonColors(containerColor = NazunaVioletDim, contentColor = TextPrimary),
+                    modifier = Modifier.weight(1.25f),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = nightTonalButtonColors(NazunaViolet),
                 ) {
                     Text("醒了 · 退出陪睡屋")
                 }

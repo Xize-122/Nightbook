@@ -1,32 +1,33 @@
 package com.nazuna.nightbook.ui
 
 import android.content.ClipboardManager
-import android.content.Context
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -43,24 +44,27 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.nazuna.nightbook.R
-import com.nazuna.nightbook.data.NightbookDatabase
 import com.nazuna.nightbook.data.Ledger
-import com.nazuna.nightbook.data.paymentReferenceKey
+import com.nazuna.nightbook.data.NightbookDatabase
 import com.nazuna.nightbook.data.SmartBillParser
 import com.nazuna.nightbook.data.TodoEntity
 import com.nazuna.nightbook.data.TransactionEntity
+import com.nazuna.nightbook.data.paymentReferenceKey
 import com.nazuna.nightbook.review.LlmReviewClient
 import com.nazuna.nightbook.review.RecognizedBill
+import com.nazuna.nightbook.ui.components.NightFieldLabel
+import com.nazuna.nightbook.ui.components.NightInfoBanner
+import com.nazuna.nightbook.ui.components.NightModalSheet
+import com.nazuna.nightbook.ui.components.nightChipBorder
+import com.nazuna.nightbook.ui.components.nightChipColors
+import com.nazuna.nightbook.ui.components.nightPrimaryButtonColors
+import com.nazuna.nightbook.ui.components.nightTextFieldColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -68,12 +72,12 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.UUID
 import java.util.Locale
+import java.util.UUID
 
 /**
- * The upgraded self-service bill dialog. It keeps the local instant parser, adds an AI net-amount
- * calculation, and can write a suggested AA/reimbursement todo alongside the transaction.
+ * Unified nocturnal ModalBottomSheet for fast bill entry, AI split/net calculation,
+ * screenshot confirmation, and linked AA/reimbursement todo creation.
  */
 @Composable
 internal fun QuickBillDialog(
@@ -140,8 +144,13 @@ internal fun QuickBillDialog(
 
     val amount = amountText.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 && it <= 1_000_000_000.0 }
     val timestamp = dateTime.trim().takeIf { it.isNotEmpty() }?.let {
-        runCatching { LocalDateTime.parse(it, DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm")
-            .withResolverStyle(java.time.format.ResolverStyle.STRICT)).atZone(zone).toInstant().toEpochMilli() }.getOrNull()
+        runCatching {
+            LocalDateTime.parse(
+                it,
+                DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm")
+                    .withResolverStyle(java.time.format.ResolverStyle.STRICT),
+            ).atZone(zone).toInstant().toEpochMilli()
+        }.getOrNull()
     }
     val todoDate = actionDate.trim().takeIf { it.isNotEmpty() }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
     val pickedTime = timestamp ?: System.currentTimeMillis()
@@ -205,351 +214,438 @@ internal fun QuickBillDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = { if (!saving) onDismiss() },
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Surface(
-            color = NightInk.card.copy(alpha = 1f),
-            shape = RoundedCornerShape(28.dp),
-            modifier = Modifier
-                .fillMaxWidth(0.94f)
-                .fillMaxHeight(0.92f)
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding(),
-        ) {
-            Column(modifier = Modifier.padding(18.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = title,
-                            color = NightInk.text,
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
-                        )
-                        Text(
-                            text = stringResource(R.string.quick_subtitle),
-                            color = NightInk.muted,
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                    }
-                    TextButton(onClick = onDismiss, enabled = !saving) {
-                        Text(stringResource(R.string.quick_cancel), color = NightInk.muted)
-                    }
-                }
-
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = smartText,
-                    onValueChange = { smartText = it.take(1_200) },
-                    label = { Text(stringResource(R.string.smart_bill_label)) },
-                    placeholder = { Text(stringResource(R.string.smart_bill_placeholder)) },
-                    minLines = 1,
-                    maxLines = 3,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(
-                        onClick = {
-                            val clipboard = context.getSystemService(ClipboardManager::class.java)
-                            val pasted = clipboard?.primaryClip
-                                ?.takeIf { it.itemCount > 0 }
-                                ?.getItemAt(0)
-                                ?.coerceToText(context)
-                                ?.toString()
-                                ?.trim()
-                                .orEmpty()
-                            if (pasted.isNotBlank()) smartText = pasted.take(1_200)
-                        },
-                        contentPadding = PaddingValues(horizontal = 4.dp),
-                    ) {
-                        Text(stringResource(R.string.smart_bill_paste), color = NightInk.muted)
-                    }
-                    TextButton(
-                        onClick = runAiCalculation,
-                        enabled = !aiBusy,
-                        contentPadding = PaddingValues(horizontal = 6.dp),
-                    ) {
-                        Text(
-                            text = if (aiBusy) aiBusyText else stringResource(R.string.quick_ai_calculate),
-                            color = if (aiBusy) NightInk.muted else NightInk.rose,
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                        )
-                    }
-                    Spacer(modifier = Modifier.weight(1f))
-                    if (aiBusy) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.width(18.dp),
-                            strokeWidth = 2.dp,
-                            color = NightInk.rose,
-                        )
-                    }
-                }
-
-                if (initialHint.isNotBlank()) {
-                    Text(
-                        text = initialHint,
-                        color = NightInk.rose,
-                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
-                        modifier = Modifier.padding(top = 2.dp, bottom = 4.dp),
-                    )
-                }
-                if (aiTip.isNotBlank()) {
-                    Text(
-                        text = stringResource(R.string.quick_ai_tip, aiTip),
-                        color = NightInk.life,
-                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
-                    )
-                }
-                aiError?.let { error ->
-                    Text(
-                        text = error,
-                        color = NightInk.warning,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = amountText,
-                        onValueChange = { enteredAmount = it.take(20) },
-                        label = { Text(stringResource(R.string.quick_amount)) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    BillItemTitleField(
-                        title = itemTitle,
-                        onChange = { enteredItemTitle = it },
-                        dao = dao,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = merchant,
-                        onValueChange = { enteredMerchant = it.take(60) },
-                        label = { Text(stringResource(R.string.quick_merchant)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = type == "EXPENSE",
-                            onClick = { selectedType = "EXPENSE" },
-                            label = { Text(stringResource(R.string.quick_expense)) },
-                        )
-                        FilterChip(
-                            selected = type == "INCOME",
-                            onClick = { selectedType = "INCOME" },
-                            label = { Text(stringResource(R.string.quick_income)) },
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = stringResource(R.string.quick_category),
-                        color = NightInk.muted,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        SmartBillParser.CATEGORIES.forEach { candidate ->
-                            FilterChip(
-                                selected = category == candidate,
-                                onClick = { selectedCategory = candidate },
-                                label = { Text(candidate) },
-                            )
+    NightModalSheet(
+        title = title,
+        subtitle = stringResource(R.string.quick_subtitle),
+        onDismiss = onDismiss,
+        dismissEnabled = !saving,
+        footer = {
+            Button(
+                onClick = {
+                    if (!canSave) return@Button
+                    saving = true
+                    saveFailed = false
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            runCatching {
+                                dao.saveBillWithTodo(
+                                    TransactionEntity(
+                                        amount = Ledger.yuan(requireNotNull(total)),
+                                        type = type,
+                                        merchant = merchant.trim().ifBlank { "未知商户" },
+                                        category = category,
+                                        channel = initialBill?.provider ?: sourceChannel,
+                                        status = status,
+                                        timestamp = pickedTime,
+                                        note = note.trim(),
+                                        purpose = if (type == "EXPENSE") purpose else "PERSONAL",
+                                        personalCents = personal,
+                                        settlesId = settlesId.takeIf { type == "INCOME" },
+                                        sourceKey = paymentKey ?: screenshotUri?.let { "screenshot:$it" } ?: draftKey,
+                                        itemTitle = itemTitle.trim(),
+                                    ),
+                                    todo = suggestedTodo?.takeIf { makeTodo && it.isNotBlank() }?.let {
+                                        TodoEntity(
+                                            title = it.take(120),
+                                            domain = "LIFE",
+                                            status = "ACTIVE",
+                                            date = todoDate?.toString() ?: "",
+                                            firstStepHint = actionDetails.trim(),
+                                        )
+                                    },
+                                    mergeId = mergeId?.takeIf { candidate -> matching.any { it.id == candidate } },
+                                    screenshotUri = screenshotUri,
+                                )
+                            }.isSuccess
+                        }
+                        saving = false
+                        if (ok) {
+                            onNotify(context.getString(R.string.tx_saved))
+                            onDismiss()
+                        } else {
+                            saveFailed = true
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
+                },
+                enabled = canSave,
+                shape = RoundedCornerShape(14.dp),
+                colors = nightPrimaryButtonColors(BeerGold),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+            ) {
+                Text(
+                    text = if (saving) {
+                        stringResource(R.string.quick_saving)
+                    } else if (makeTodo) {
+                        "保存并添加待办"
+                    } else {
+                        "仅保存账单"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 560.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = SurfaceElevated.copy(alpha = 0.72f),
+                border = BorderStroke(0.75.dp, BorderSubtle),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedTextField(
-                        value = note,
-                        onValueChange = { note = it.take(200) },
-                        label = { Text(stringResource(R.string.quick_note)) },
+                        value = smartText,
+                        onValueChange = { smartText = it.take(1_200) },
+                        label = { Text(stringResource(R.string.smart_bill_label)) },
+                        placeholder = { Text(stringResource(R.string.smart_bill_placeholder)) },
                         minLines = 1,
                         maxLines = 3,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = nightTextFieldColors(NazunaViolet),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    suggestedTodo?.let { todo ->
-                        Spacer(Modifier.height(12.dp))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(NightInk.work.copy(alpha = 0.09f))
-                                .clickable { makeTodo = !makeTodo }
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        TextButton(
+                            onClick = {
+                                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                                val pasted = clipboard?.primaryClip
+                                    ?.takeIf { it.itemCount > 0 }
+                                    ?.getItemAt(0)
+                                    ?.coerceToText(context)
+                                    ?.toString()
+                                    ?.trim()
+                                    .orEmpty()
+                                if (pasted.isNotBlank()) smartText = pasted.take(1_200)
+                            },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                         ) {
-                            Checkbox(
-                                checked = makeTodo,
-                                onCheckedChange = { makeTodo = it },
-                            )
+                            Icon(Icons.Outlined.ContentPaste, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(stringResource(R.string.smart_bill_paste), color = TextSecondary)
+                        }
+                        TextButton(
+                            onClick = runAiCalculation,
+                            enabled = !aiBusy,
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                        ) {
+                            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = if (aiBusy) TextMuted else NeonRose, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
                             Text(
-                                text = stringResource(R.string.quick_suggest_todo, todo),
-                                color = NightInk.work,
-                                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
-                                modifier = Modifier.weight(1f),
+                                text = if (aiBusy) aiBusyText else stringResource(R.string.quick_ai_calculate),
+                                color = if (aiBusy) TextMuted else NeonRose,
+                                fontWeight = FontWeight.SemiBold,
                             )
                         }
-                    }
-                    onRetryImage?.let { retry ->
-                        TextButton(onClick = retry) { Text("查看原图、裁剪或重试") }
-                    }
-                    OutlinedTextField(dateTime, { dateTime = it; mergeId = null }, singleLine = true,
-                        label = { Text("交易时间 yyyy-MM-dd HH:mm") },
-                        supportingText = { Text("留空按保存时刻") }, modifier = Modifier.fillMaxWidth())
-                    if (initialBill != null) {
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(status == "PENDING", { status = "PENDING" }, { Text("待核实") })
-                            FilterChip(status == "CONFIRMED", { status = "CONFIRMED" }, { Text("确认成功交易") })
-                            FilterChip(status == "IGNORED", { status = "IGNORED" }, { Text("失败／忽略") })
-                        }
-                    }
-                    if (type == "EXPENSE") {
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("PERSONAL" to "个人消费", "SPLIT" to "AA 垫付",
-                                "REIMBURSEMENT" to "待报销", "REFUND" to "退款跟进").forEach { (value, label) ->
-                                FilterChip(purpose == value, { purpose = value }, { Text(label) })
-                            }
-                        }
-                        if (purpose == "SPLIT") {
-                            OutlinedTextField(
-                                value = shares,
-                                onValueChange = { shares = it; personalAmount = "" },
-                                label = { Text("均摊人数（含自己）") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            OutlinedTextField(
-                                value = personalAmount,
-                                onValueChange = { personalAmount = it },
-                                label = { Text("或直接填个人承担金额（留空按人数均摊）") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        } else if (purpose != "PERSONAL") {
-                            OutlinedTextField(
-                                value = personalAmount,
-                                onValueChange = { personalAmount = it },
-                                label = { Text("个人承担金额（留空默认 0 元全额待收）") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                modifier = Modifier.fillMaxWidth(),
+                        Spacer(Modifier.weight(1f))
+                        if (aiBusy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = NeonRose,
                             )
                         }
-                        if (invalidPersonalInput) {
-                            Text(
-                                text = "个人承担金额需在 0 至总金额之间",
-                                color = NightInk.warning,
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        }
-                        if (personal != null) {
-                            Text("个人承担 ¥${Ledger.yuan(personal)} · 待收 ¥${Ledger.yuan(total - personal)}")
-                        }
-                    } else if (receivables.isNotEmpty()) {
-                        Text("关联核销（可选）", color = NightInk.text)
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            receivables.forEach { row ->
-                                FilterChip(settlesId == row.id, { settlesId = row.id.takeUnless { it == settlesId } },
-                                    { Text("${row.merchant} ¥${row.amount}") })
-                            }
-                        }
-                    }
-                    if (screenshotUri != null && matching.isNotEmpty()) {
-                        Text(if (receipt != null) "有相同支付渠道和交易单号的账单，请核对后选择。"
-                            else "相同金额与方向，交易时间相差不超过 30 分钟。请核对商户和渠道。", color = NightInk.muted)
-                        if (receipt == null) TextButton(onClick = { mergeId = null }) {
-                            Text(if (mergeId == null) "另存一笔 · 已选" else "另存一笔")
-                        }
-                        matching.forEach { row ->
-                            FilterChip(mergeId == row.id, { mergeId = row.id }, {
-                                Text("补充 ${row.merchant} · ${row.channel} · ¥${row.amount}")
-                            })
-                        }
-                    }
-                    if (suggestedTodo.isNullOrBlank() && !makeTodo) {
-                        TextButton(onClick = { makeTodo = true }) { Text("添加后续待办") }
-                    }
-                    if (makeTodo) {
-                        OutlinedTextField(suggestedTodo.orEmpty(), { suggestedTodo = it }, label = { Text("后续事项") })
-                        OutlinedTextField(actionDetails, { actionDetails = it }, label = { Text("对象与金额（可选）") })
-                        OutlinedTextField(actionDate, { actionDate = it }, label = { Text("日期 yyyy-MM-dd（可选）") })
-                        TextButton(onClick = { makeTodo = false }) { Text("仅保存账单") }
-                    }
-                    if (saveFailed) {
-                        Text(
-                            text = failureText,
-                            color = NightInk.warning,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
                     }
                 }
+            }
 
-                Spacer(Modifier.height(10.dp))
-                Button(
-                    onClick = {
-                        if (!canSave) return@Button
-                        saving = true
-                        saveFailed = false
-                        scope.launch {
-                            val ok = withContext(Dispatchers.IO) {
-                                runCatching {
-                                    dao.saveBillWithTodo(
-                                        TransactionEntity(
-                                            amount = Ledger.yuan(requireNotNull(total)), type = type,
-                                            merchant = merchant.trim().ifBlank { "未知商户" }, category = category,
-                                            channel = initialBill?.provider ?: sourceChannel, status = status, timestamp = pickedTime,
-                                            note = note.trim(), purpose = if (type == "EXPENSE") purpose else "PERSONAL",
-                                            personalCents = personal, settlesId = settlesId.takeIf { type == "INCOME" },
-                                            sourceKey = paymentKey ?: screenshotUri?.let { "screenshot:$it" } ?: draftKey,
-                                            itemTitle = itemTitle.trim(),
-                                        ),
-                                        todo = suggestedTodo?.takeIf { makeTodo && it.isNotBlank() }?.let {
-                                            TodoEntity(title = it.take(120), domain = "LIFE", status = "ACTIVE",
-                                                date = todoDate?.toString() ?: "", firstStepHint = actionDetails.trim())
-                                        },
-                                        mergeId = mergeId?.takeIf { candidate -> matching.any { it.id == candidate } },
-                                        screenshotUri = screenshotUri,
-                                    )
-                                }.isSuccess
-                            }
-                            saving = false
-                            if (ok) {
-                                onNotify(context.getString(R.string.tx_saved))
-                                onDismiss()
-                            } else {
-                                saveFailed = true
-                            }
-                        }
-                    },
-                    enabled = canSave,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = if (saving) {
-                            stringResource(R.string.quick_saving)
-                        } else {
-                            if (makeTodo) "保存并添加待办" else "仅保存账单"
-                        },
+            if (initialHint.isNotBlank()) NightInfoBanner(text = initialHint, accent = NeonRose)
+            if (aiTip.isNotBlank()) NightInfoBanner(text = stringResource(R.string.quick_ai_tip, aiTip), accent = NazunaViolet)
+            aiError?.let { error -> NightInfoBanner(text = error, accent = DangerCrimson) }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = type == "EXPENSE",
+                    onClick = { selectedType = "EXPENSE" },
+                    label = { Text(stringResource(R.string.quick_expense)) },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = nightChipColors(BeerGold),
+                    border = nightChipBorder(type == "EXPENSE", BeerGold),
+                )
+                FilterChip(
+                    selected = type == "INCOME",
+                    onClick = { selectedType = "INCOME" },
+                    label = { Text(stringResource(R.string.quick_income)) },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = nightChipColors(MintStatus),
+                    border = nightChipBorder(type == "INCOME", MintStatus),
+                )
+            }
+
+            OutlinedTextField(
+                value = amountText,
+                onValueChange = { enteredAmount = it.take(20) },
+                label = { Text(stringResource(R.string.quick_amount)) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                shape = RoundedCornerShape(14.dp),
+                colors = nightTextFieldColors(BeerGold),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            BillItemTitleField(
+                title = itemTitle,
+                onChange = { enteredItemTitle = it },
+                dao = dao,
+            )
+            OutlinedTextField(
+                value = merchant,
+                onValueChange = { enteredMerchant = it.take(60) },
+                label = { Text(stringResource(R.string.quick_merchant)) },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                colors = nightTextFieldColors(BeerGold),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            NightFieldLabel(stringResource(R.string.quick_category))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                SmartBillParser.CATEGORIES.forEach { candidate ->
+                    val active = category == candidate
+                    FilterChip(
+                        selected = active,
+                        onClick = { selectedCategory = candidate },
+                        label = { Text(candidate) },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = nightChipColors(BeerGold),
+                        border = nightChipBorder(active, BeerGold),
                     )
                 }
             }
+
+            OutlinedTextField(
+                value = note,
+                onValueChange = { note = it.take(200) },
+                label = { Text(stringResource(R.string.quick_note)) },
+                minLines = 1,
+                maxLines = 3,
+                shape = RoundedCornerShape(14.dp),
+                colors = nightTextFieldColors(NazunaViolet),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            suggestedTodo?.let { todo ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(NazunaViolet.copy(alpha = 0.10f))
+                        .clickable { makeTodo = !makeTodo }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = makeTodo, onCheckedChange = { makeTodo = it })
+                    Text(
+                        text = stringResource(R.string.quick_suggest_todo, todo),
+                        color = NazunaViolet,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            onRetryImage?.let { retry ->
+                TextButton(onClick = retry, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                    Text("查看原图、裁剪或重试", color = VendingCyan)
+                }
+            }
+
+            OutlinedTextField(
+                value = dateTime,
+                onValueChange = { dateTime = it; mergeId = null },
+                singleLine = true,
+                label = { Text("交易时间 yyyy-MM-dd HH:mm") },
+                supportingText = { Text("留空按保存时刻") },
+                shape = RoundedCornerShape(14.dp),
+                colors = nightTextFieldColors(NazunaViolet),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            if (initialBill != null) {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf("PENDING" to "待核实", "CONFIRMED" to "确认成功交易", "IGNORED" to "失败／忽略").forEach { (value, label) ->
+                        FilterChip(
+                            selected = status == value,
+                            onClick = { status = value },
+                            label = { Text(label) },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = nightChipColors(NazunaViolet),
+                            border = nightChipBorder(status == value, NazunaViolet),
+                        )
+                    }
+                }
+            }
+
+            if (type == "EXPENSE") {
+                NightFieldLabel("支出归属")
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(
+                        "PERSONAL" to "个人消费",
+                        "SPLIT" to "AA 垫付",
+                        "REIMBURSEMENT" to "待报销",
+                        "REFUND" to "退款跟进",
+                    ).forEach { (value, label) ->
+                        FilterChip(
+                            selected = purpose == value,
+                            onClick = { purpose = value },
+                            label = { Text(label) },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = nightChipColors(VendingCyan),
+                            border = nightChipBorder(purpose == value, VendingCyan),
+                        )
+                    }
+                }
+                if (purpose == "SPLIT") {
+                    OutlinedTextField(
+                        value = shares,
+                        onValueChange = { shares = it; personalAmount = "" },
+                        label = { Text("均摊人数（含自己）") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = nightTextFieldColors(VendingCyan),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = personalAmount,
+                        onValueChange = { personalAmount = it },
+                        label = { Text("或直接填个人承担金额（留空按人数均摊）") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = nightTextFieldColors(VendingCyan),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else if (purpose != "PERSONAL") {
+                    OutlinedTextField(
+                        value = personalAmount,
+                        onValueChange = { personalAmount = it },
+                        label = { Text("个人承担金额（留空默认 0 元全额待收）") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = nightTextFieldColors(VendingCyan),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (invalidPersonalInput) {
+                    Text(
+                        text = "个人承担金额需在 0 至总金额之间",
+                        color = DangerCrimson,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+                if (personal != null) {
+                    NightInfoBanner(
+                        text = "个人承担 ¥${Ledger.yuan(personal)} · 待收 ¥${Ledger.yuan(total - personal)}",
+                        accent = VendingCyan,
+                    )
+                }
+            } else if (receivables.isNotEmpty()) {
+                NightFieldLabel("关联核销（可选）")
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    receivables.forEach { row ->
+                        val active = settlesId == row.id
+                        FilterChip(
+                            selected = active,
+                            onClick = { settlesId = row.id.takeUnless { it == settlesId } },
+                            label = { Text("${row.merchant} ¥${row.amount}") },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = nightChipColors(MintStatus),
+                            border = nightChipBorder(active, MintStatus),
+                        )
+                    }
+                }
+            }
+
+            if (screenshotUri != null && matching.isNotEmpty()) {
+                NightInfoBanner(
+                    text = if (receipt != null) {
+                        "有相同支付渠道和交易单号的账单，请核对后选择。"
+                    } else {
+                        "相同金额与方向，交易时间相差不超过 30 分钟。请核对商户和渠道。"
+                    },
+                    accent = BeerGold,
+                )
+                if (receipt == null) {
+                    TextButton(onClick = { mergeId = null }, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                        Text(if (mergeId == null) "另存一笔 · 已选" else "另存一笔", color = NazunaViolet)
+                    }
+                }
+                matching.forEach { row ->
+                    FilterChip(
+                        selected = mergeId == row.id,
+                        onClick = { mergeId = row.id },
+                        label = { Text("补充 ${row.merchant} · ${row.channel} · ¥${row.amount}") },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = nightChipColors(BeerGold),
+                        border = nightChipBorder(mergeId == row.id, BeerGold),
+                    )
+                }
+            }
+
+            if (suggestedTodo.isNullOrBlank() && !makeTodo) {
+                TextButton(onClick = { makeTodo = true }, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                    Text("+ 添加后续待办", color = NazunaViolet)
+                }
+            }
+            if (makeTodo) {
+                OutlinedTextField(
+                    value = suggestedTodo.orEmpty(),
+                    onValueChange = { suggestedTodo = it },
+                    label = { Text("后续事项") },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = nightTextFieldColors(NazunaViolet),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = actionDetails,
+                    onValueChange = { actionDetails = it },
+                    label = { Text("对象与金额（可选）") },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = nightTextFieldColors(NazunaViolet),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = actionDate,
+                    onValueChange = { actionDate = it },
+                    label = { Text("日期 yyyy-MM-dd（可选）") },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = nightTextFieldColors(NazunaViolet),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                TextButton(onClick = { makeTodo = false }, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                    Text("仅保存账单", color = TextSecondary)
+                }
+            }
+
+            if (saveFailed) {
+                NightInfoBanner(text = failureText, accent = DangerCrimson)
+            }
+            Spacer(Modifier.height(4.dp))
         }
     }
 }

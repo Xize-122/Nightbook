@@ -1,20 +1,34 @@
 package com.nazuna.nightbook.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -30,86 +44,106 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nazuna.nightbook.R
 import com.nazuna.nightbook.data.AppPrefs
 import org.json.JSONArray
 
-/** Compact active-model bar shared by chat, phased review and breakdown surfaces. */
+/** Compact active-model pill shared by chat, phased review, and breakdown surfaces. */
 @Composable
 internal fun ModelSelectorBar(
     prefs: AppPrefs,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
     onModelChanged: (String) -> Unit = {},
 ) {
     var expanded by remember { mutableStateOf(false) }
     val active = prefs.activeModel
     val models = prefs.modelPool
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = if (compact) modifier else modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
-            text = stringResource(R.string.ai_model_label),
-            color = NightInk.muted,
-            style = MaterialTheme.typography.labelSmall,
-        )
+        if (!compact) {
+            Text(
+                text = stringResource(R.string.ai_model_label),
+                color = TextSecondary,
+                style = MaterialTheme.typography.labelSmall,
+            )
+        }
         Box {
             Surface(
                 shape = RoundedCornerShape(50),
-                color = NightInk.card.copy(alpha = 0.9f),
+                color = SurfaceElevated.copy(alpha = 0.85f),
+                border = BorderStroke(0.85.dp, BorderHairline),
                 modifier = Modifier
-                    .border(
-                        1.dp,
-                        NightInk.work.copy(alpha = 0.32f),
-                        RoundedCornerShape(50),
-                    )
+                    .clip(RoundedCornerShape(50))
                     .clickable { expanded = true },
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.5.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(5.dp)
-                            .height(5.dp)
-                            .background(NightInk.work, androidx.compose.foundation.shape.CircleShape),
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(NazunaViolet),
                     )
-                    Spacer(Modifier.width(7.dp))
                     Text(
                         text = active.displayName.ifBlank { active.id },
-                        color = NightInk.text,
+                        color = TextPrimary,
                         style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    Spacer(Modifier.width(6.dp))
-                    Text("⌄", color = NightInk.work, style = MaterialTheme.typography.labelSmall)
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = TextSecondary,
+                        modifier = Modifier.size(16.dp),
+                    )
                 }
             }
             DropdownMenu(
                 expanded = expanded,
                 onDismissRequest = { expanded = false },
+                modifier = Modifier.background(SurfaceElevated),
             ) {
                 models.forEach { model ->
+                    val isCurrent = model.id == active.id
                     DropdownMenuItem(
                         text = {
                             Column {
                                 Text(
                                     text = model.displayName.ifBlank { model.id },
-                                    color = if (model.id == active.id) NightInk.rose else NightInk.text,
+                                    color = if (isCurrent) NazunaViolet else TextPrimary,
                                     style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
                                 )
                                 if (model.displayName.isNotBlank() && model.displayName != model.id) {
                                     Text(
                                         text = model.id,
-                                        color = NightInk.muted,
+                                        color = TextSecondary,
                                         style = MaterialTheme.typography.labelSmall,
                                     )
                                 }
                             }
                         },
+                        trailingIcon = if (isCurrent) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = NazunaViolet,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        } else null,
                         onClick = {
                             prefs.activeModelId = model.id
                             expanded = false
@@ -122,7 +156,7 @@ internal fun ModelSelectorBar(
     }
 }
 
-/** A collapsible reasoning block. It intentionally only renders when a native trace exists. */
+/** A collapsible reasoning block. Only renders when native model reasoning exists. */
 @Composable
 internal fun ThoughtDisclosure(
     text: String,
@@ -133,33 +167,48 @@ internal fun ThoughtDisclosure(
     Column(modifier = modifier) {
         TextButton(
             onClick = { expanded = !expanded },
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp),
         ) {
+            Icon(
+                imageVector = Icons.Rounded.Psychology,
+                contentDescription = null,
+                tint = NazunaViolet.copy(alpha = 0.85f),
+                modifier = Modifier.size(15.dp),
+            )
+            Spacer(Modifier.width(5.dp))
             Text(
                 text = if (expanded) {
                     stringResource(R.string.ai_thought_hide)
                 } else {
                     stringResource(R.string.ai_thought_show)
                 },
-                color = NightInk.life,
+                color = NazunaViolet,
                 style = MaterialTheme.typography.labelSmall,
             )
+            Spacer(Modifier.width(2.dp))
+            Icon(
+                imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                tint = NazunaViolet,
+                modifier = Modifier.size(16.dp),
+            )
         }
-        if (expanded) {
+        AnimatedVisibility(
+            visible = expanded,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically(),
+        ) {
             Surface(
-                color = NightInk.midnight.copy(alpha = 0.55f),
-                shape = RoundedCornerShape(14.dp),
+                color = BgObsidian.copy(alpha = 0.62f),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(0.75.dp, BorderSubtle),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(
-                        1.dp,
-                        NightInk.life.copy(alpha = 0.25f),
-                        RoundedCornerShape(14.dp),
-                    ),
+                    .padding(bottom = 4.dp),
             ) {
                 Text(
                     text = text,
-                    color = NightInk.muted,
+                    color = TextSecondary,
                     style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
                     modifier = Modifier.padding(12.dp),
                 )
@@ -169,14 +218,12 @@ internal fun ThoughtDisclosure(
 }
 
 @Composable
-internal fun SectionKicker(text: String, accent: Color = NightInk.rose) {
+internal fun SectionKicker(text: String, accent: Color = NeonRose) {
     Text(
         text = text,
         color = accent,
-        style = MaterialTheme.typography.labelSmall.copy(
-            fontWeight = FontWeight.Medium,
-            letterSpacing = 0.8.sp,
-        ),
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.SemiBold,
     )
 }
 

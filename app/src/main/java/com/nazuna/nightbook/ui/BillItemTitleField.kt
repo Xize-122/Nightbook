@@ -3,8 +3,11 @@ package com.nazuna.nightbook.ui
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -21,6 +24,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nazuna.nightbook.R
 import com.nazuna.nightbook.data.NightbookDao
+import com.nazuna.nightbook.ui.components.nightChipBorder
+import com.nazuna.nightbook.ui.components.nightChipColors
+import com.nazuna.nightbook.ui.components.nightTextFieldColors
 
 @Composable
 internal fun BillItemTitleField(
@@ -43,9 +49,12 @@ internal fun BillItemTitleField(
             )
         },
         singleLine = true,
+        shape = RoundedCornerShape(14.dp),
+        colors = nightTextFieldColors(BeerGold),
         modifier = modifier.fillMaxWidth(),
     )
     if (frequent.isNotEmpty()) {
+        Spacer(Modifier.height(6.dp))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -54,10 +63,14 @@ internal fun BillItemTitleField(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             frequent.forEach { item ->
+                val selected = title == item
                 FilterChip(
-                    selected = title == item,
+                    selected = selected,
                     onClick = { onChange(item.take(80)) },
                     label = { Text(item.take(20), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = nightChipColors(BeerGold),
+                    border = nightChipBorder(selected, BeerGold),
                 )
             }
         }
