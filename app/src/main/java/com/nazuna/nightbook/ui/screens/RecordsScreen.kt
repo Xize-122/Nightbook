@@ -1,7 +1,9 @@
 package com.nazuna.nightbook.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,19 +12,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
-import androidx.compose.material.icons.outlined.Timeline
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +36,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.nazuna.nightbook.R
 import com.nazuna.nightbook.data.AppPrefs
+import com.nazuna.nightbook.data.Ledger
 import com.nazuna.nightbook.data.MonthlyStatsEntity
 import com.nazuna.nightbook.data.NightbookDatabase
 import com.nazuna.nightbook.data.TodoEntity
@@ -45,6 +46,8 @@ import com.nazuna.nightbook.review.EmotionalSpendingInsight
 import com.nazuna.nightbook.review.NightLedgerInsights
 import com.nazuna.nightbook.review.OverdueReceivableSummary
 import com.nazuna.nightbook.ui.BeerGold
+import com.nazuna.nightbook.ui.BgNightDeep
+import com.nazuna.nightbook.ui.BorderSubtle
 import com.nazuna.nightbook.ui.MintStatus
 import com.nazuna.nightbook.ui.NeonRose
 import com.nazuna.nightbook.ui.NightBadge
@@ -55,7 +58,9 @@ import com.nazuna.nightbook.ui.TextMuted
 import com.nazuna.nightbook.ui.TextPrimary
 import com.nazuna.nightbook.ui.TextSecondary
 import com.nazuna.nightbook.ui.VendingCyan
+import com.nazuna.nightbook.ui.components.NightDivider
 import com.nazuna.nightbook.ui.components.NightEmptyState
+import com.nazuna.nightbook.ui.components.ScrapbookSectionBox
 import com.nazuna.nightbook.ui.rememberLocalClock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -176,7 +181,7 @@ internal fun RecordsScreen(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "records-tabs") {
@@ -184,76 +189,101 @@ internal fun RecordsScreen(
             }
 
             if (selectedTab == RECORD_TAB_BILLS) {
+                // Box 1: Isolated Pending Inbox Box
                 if (pending.isNotEmpty() || screenshots.isNotEmpty()) {
-                    item(key = "records-inbox") {
-                        NightSectionHeader(
+                    item(key = "records-inbox-box") {
+                        ScrapbookSectionBox(
                             title = "待确认收件箱",
                             subtitle = "支付候选 ${pending.size} 笔 · 截图 ${screenshots.size} 张",
                             accent = NeonRose,
+                            washiTape = NeonRose,
+                            modifier = Modifier.padding(top = 4.dp),
                             trailing = {
-                                NightBadge("${pending.size + screenshots.size}", accent = NeonRose)
+                                NightBadge("${pending.size + screenshots.size}", accent = NeonRose, filled = true)
                             },
-                        )
-                    }
-                    items(screenshots, key = { "screenshot-${it.uri}" }) { row ->
-                        NightCard(contentPadding = PaddingValues(14.dp)) {
-                            Text(
-                                text = "待识图截图 · ${formatShortDateTime(row.capturedAt)}",
-                                color = TextPrimary,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                TextButton(
-                                    onClick = { onOpenScreenshot(android.net.Uri.parse(row.uri)) },
-                                    contentPadding = PaddingValues(horizontal = 6.dp),
-                                ) { Text("预览并识图", color = VendingCyan) }
-                                TextButton(
-                                    onClick = {
-                                        scope.launch {
-                                            runCatching { dao.setScreenshotState(row.uri, "IGNORED") }
-                                                .onFailure { onNotify("无法忽略截图，请重试。") }
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                screenshots.forEach { row ->
+                                    key("screenshot-${row.uri}") {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = BgNightDeep.copy(alpha = 0.85f),
+                                            border = BorderStroke(0.9.dp, BorderSubtle),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Column(Modifier.padding(11.dp)) {
+                                                Text(
+                                                    text = "待识图截图 · ${formatShortDateTime(row.capturedAt)}",
+                                                    color = TextPrimary,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                )
+                                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    TextButton(
+                                                        onClick = { onOpenScreenshot(android.net.Uri.parse(row.uri)) },
+                                                        contentPadding = PaddingValues(horizontal = 6.dp),
+                                                    ) { Text("预览并识图", color = VendingCyan) }
+                                                    TextButton(
+                                                        onClick = {
+                                                            scope.launch {
+                                                                runCatching { dao.setScreenshotState(row.uri, "IGNORED") }
+                                                                    .onFailure { onNotify("无法忽略截图，请重试。") }
+                                                            }
+                                                        },
+                                                        contentPadding = PaddingValues(horizontal = 6.dp),
+                                                    ) { Text("忽略", color = TextMuted) }
+                                                }
+                                            }
                                         }
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 6.dp),
-                                ) { Text("忽略", color = TextMuted) }
-                            }
-                        }
-                    }
-                    items(pending, key = { "pending-${it.id}" }) { row ->
-                        NightCard(contentPadding = PaddingValues(14.dp)) {
-                            Text(
-                                text = "${row.merchant} · ${row.channel} · ¥${formatRecordMoney(row.amount)}",
-                                color = TextPrimary,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                TextButton(
-                                    onClick = { editingBill = row },
-                                    contentPadding = PaddingValues(horizontal = 6.dp),
-                                ) { Text("核对", color = TextSecondary) }
-                                TextButton(
-                                    onClick = {
-                                        scope.launch {
-                                            runCatching { dao.setTransactionStatus(row.id, "CONFIRMED") }
-                                                .onFailure { onNotify("确认失败，请重试。") }
+                                    }
+                                }
+                                pending.forEach { row ->
+                                    key("pending-${row.id}") {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = BgNightDeep.copy(alpha = 0.85f),
+                                            border = BorderStroke(0.9.dp, BorderSubtle),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Column(Modifier.padding(11.dp)) {
+                                                Text(
+                                                    text = "${row.merchant} · ${row.channel} · ¥${formatRecordMoney(row.amount)}",
+                                                    color = TextPrimary,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                )
+                                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    TextButton(
+                                                        onClick = { editingBill = row },
+                                                        contentPadding = PaddingValues(horizontal = 6.dp),
+                                                    ) { Text("核对", color = TextSecondary) }
+                                                    TextButton(
+                                                        onClick = {
+                                                            scope.launch {
+                                                                runCatching { dao.setTransactionStatus(row.id, "CONFIRMED") }
+                                                                    .onFailure { onNotify("确认失败，请重试。") }
+                                                            }
+                                                        },
+                                                        contentPadding = PaddingValues(horizontal = 6.dp),
+                                                    ) { Text("确认", color = MintStatus) }
+                                                    TextButton(
+                                                        onClick = {
+                                                            scope.launch {
+                                                                runCatching { dao.setTransactionStatus(row.id, "IGNORED") }
+                                                                    .onFailure { onNotify("操作失败，请重试。") }
+                                                            }
+                                                        },
+                                                        contentPadding = PaddingValues(horizontal = 6.dp),
+                                                    ) { Text("忽略", color = TextMuted) }
+                                                }
+                                            }
                                         }
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 6.dp),
-                                ) { Text("确认", color = MintStatus) }
-                                TextButton(
-                                    onClick = {
-                                        scope.launch {
-                                            runCatching { dao.setTransactionStatus(row.id, "IGNORED") }
-                                                .onFailure { onNotify("操作失败，请重试。") }
-                                        }
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 6.dp),
-                                ) { Text("忽略", color = TextMuted) }
+                                    }
+                                }
                             }
                         }
                     }
                 }
 
+                // Box 2: Warm Cream Paper Monthly Receipt Stub
                 item(key = "records-month") {
                     MonthOverview(
                         month = month,
@@ -282,6 +312,7 @@ internal fun RecordsScreen(
                     }
                 }
 
+                // Box 3: Monthly Night Stats
                 item(key = "records-month-stats") {
                     MonthlyStatsCard(
                         month = month,
@@ -297,6 +328,8 @@ internal fun RecordsScreen(
                         (filterCategory.isEmpty() || row.category == filterCategory) &&
                         (filterChannel.isEmpty() || row.channel == filterChannel)
                 }
+
+                // Box 4: Search & Filter Box
                 item(key = "records-bill-filters") {
                     RecordsFilterCard(
                         merchantSearch = merchantSearch,
@@ -311,19 +344,13 @@ internal fun RecordsScreen(
                     )
                 }
 
-                item(key = "records-confirmed-title") {
-                    NightSectionHeader(
-                        title = stringResource(R.string.records_confirmed_title),
-                        accent = BeerGold,
-                    )
-                }
-
+                // Box 5+: Daily Isolated Bill Boxes (1 clean box per date!)
                 if (confirmed.isEmpty()) {
                     item(key = "records-empty") {
                         NightEmptyState(
                             title = stringResource(R.string.records_empty),
-                            subtitle = "确认的账单会按日期自动归档展示在这里",
-                            icon = Icons.AutoMirrored.Outlined.ReceiptLong,
+                            subtitle = "确认的账单会按日期自动装订在独立票据方框中",
+                            sketchRes = R.drawable.art_u06_sketch_shirt,
                             accent = BeerGold,
                         )
                     }
@@ -332,22 +359,30 @@ internal fun RecordsScreen(
                         .groupBy { Instant.ofEpochMilli(it.timestamp).atZone(zone).toLocalDate().toString() }
                         .toSortedMap(compareByDescending { it })
                     grouped.forEach { (date, rows) ->
-                        item(key = "records-date-$date") {
-                            Text(
-                                text = formatRecordDayHeader(date),
-                                color = TextSecondary,
-                                style = MaterialTheme.typography.labelMedium,
-                                modifier = Modifier.padding(top = 4.dp, start = 2.dp),
-                            )
-                        }
-                        items(rows, key = { "record-${it.id}" }) { transaction ->
-                            BillRow(
-                                transaction = transaction,
-                                zone = zone,
-                                beerUnitMode = beerUnitMode,
-                                beerCanPrice = beerPrice,
-                                onClick = { editingBill = transaction },
-                            )
+                        item(key = "records-day-box-$date") {
+                            val dayTotals = Ledger.totals(rows)
+                            ScrapbookSectionBox(
+                                title = formatRecordDayHeader(date),
+                                subtitle = "共 ${rows.size} 笔 · 实付 ¥${formatRecordMoney(Ledger.yuan(dayTotals.expense))}",
+                                accent = BeerGold,
+                            ) {
+                                Column {
+                                    rows.forEachIndexed { idx, transaction ->
+                                        key("record-${transaction.id}") {
+                                            BillRow(
+                                                transaction = transaction,
+                                                zone = zone,
+                                                beerUnitMode = beerUnitMode,
+                                                beerCanPrice = beerPrice,
+                                                onClick = { editingBill = transaction },
+                                            )
+                                            if (idx < rows.lastIndex) {
+                                                NightDivider(modifier = Modifier.padding(vertical = 2.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -404,24 +439,34 @@ internal fun RecordsScreen(
                     }
                 }.sortedBy { it.time }
 
-                if (events.isEmpty()) {
-                    item(key = "timeline-empty") {
+                item(key = "timeline-box") {
+                    if (events.isEmpty()) {
                         NightEmptyState(
                             title = "这天暂无已记录事件",
                             subtitle = "账单、已完成待办与复盘窗口会沿时间轴串联呈现",
-                            icon = Icons.Outlined.Timeline,
+                            sketchRes = R.drawable.art_u07_sketch_breeze,
                             accent = BeerGold,
                         )
-                    }
-                } else {
-                    itemsIndexed(events, key = { _, it -> it.id }) { idx, event ->
-                        TimelineEventRow(
-                            event = event,
-                            selectedReviewDate = selectedReviewDate,
-                            zone = zone,
-                            isFirst = idx == 0,
-                            isLast = idx == events.lastIndex,
-                        )
+                    } else {
+                        ScrapbookSectionBox(
+                            title = "当日时间轴",
+                            subtitle = "共 ${events.size} 个记录节点",
+                            accent = VendingCyan,
+                        ) {
+                            Column {
+                                events.forEachIndexed { idx, event ->
+                                    key(event.id) {
+                                        TimelineEventRow(
+                                            event = event,
+                                            selectedReviewDate = selectedReviewDate,
+                                            zone = zone,
+                                            isFirst = idx == 0,
+                                            isLast = idx == events.lastIndex,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -35,11 +35,11 @@ import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.Forum
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SpaceDashboard
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SpaceDashboard
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -68,14 +68,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nazuna.nightbook.R
+import com.nazuna.nightbook.data.AppPrefs
+import com.nazuna.nightbook.data.ImageSlot
 import com.nazuna.nightbook.review.NightPhase
 import com.nazuna.nightbook.ui.BeerGold
+import com.nazuna.nightbook.ui.BgNightDeep
 import com.nazuna.nightbook.ui.BgObsidian
 import com.nazuna.nightbook.ui.BorderHairline
 import com.nazuna.nightbook.ui.BorderSubtle
 import com.nazuna.nightbook.ui.NazunaViolet
 import com.nazuna.nightbook.ui.NeonRose
 import com.nazuna.nightbook.ui.NightBadge
+import com.nazuna.nightbook.ui.NightbookSlotImage
 import com.nazuna.nightbook.ui.SurfaceElevated
 import com.nazuna.nightbook.ui.SurfaceNight
 import com.nazuna.nightbook.ui.TextMuted
@@ -89,11 +93,10 @@ internal enum class MainTab(
     val filledIcon: ImageVector,
     val accent: Color,
 ) {
-    HOME(R.string.tab_home, Icons.Outlined.SpaceDashboard, Icons.Filled.SpaceDashboard, NazunaViolet),
+    HOME(R.string.tab_home, Icons.Outlined.SpaceDashboard, Icons.Filled.SpaceDashboard, NeonRose),
     BILLS(R.string.tab_bills, Icons.AutoMirrored.Outlined.ReceiptLong, Icons.AutoMirrored.Filled.ReceiptLong, BeerGold),
     NOTES(R.string.tab_notes, Icons.AutoMirrored.Outlined.MenuBook, Icons.AutoMirrored.Filled.MenuBook, VendingCyan),
-    CHAT(R.string.tab_chat, Icons.Outlined.Forum, Icons.Filled.Forum, NeonRose),
-    SETTINGS(R.string.tab_settings, Icons.Outlined.Settings, Icons.Filled.Settings, NazunaViolet),
+    CHAT(R.string.tab_chat, Icons.Outlined.Forum, Icons.Filled.Forum, NazunaViolet),
 }
 
 internal data class NeonNotice(val id: Long, val text: String)
@@ -106,71 +109,117 @@ internal data class ChoiceSheetAction(
     val onClick: () -> Unit,
 )
 
+/**
+ * Scheme 5 Compact Scrapbook Top Bar:
+ * Clean boxed page title + circadian phase pill + top-right framed Nazuna sticker avatar
+ * that opens the dedicated Settings Console.
+ */
 @Composable
 internal fun NightTopBar(
     tab: MainTab,
     phase: NightPhase,
     sleepBarrierActive: Boolean,
+    prefs: AppPrefs,
+    imageRevision: Int,
     onOpenSleepRoom: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     val accent = tab.accent
-    val nightLabel = if (sleepBarrierActive) "☽ 陪睡屋结界中" else phase.badge
+    val nightLabel = if (sleepBarrierActive) "☽ 陪睡结界中" else phase.badge
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        BgObsidian.copy(alpha = 0.94f),
-                        BgObsidian.copy(alpha = 0.72f),
-                    ),
-                ),
-            )
+            .background(BgObsidian.copy(alpha = 0.88f))
             .statusBarsPadding(),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = stringResource(tab.labelRes),
-                color = TextPrimary,
-                style = MaterialTheme.typography.headlineSmall,
+            Row(
                 modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            when {
-                tab == MainTab.CHAT -> NightBadge("双档案生效", accent = NeonRose)
-                sleepBarrierActive -> NightBadge(
-                    label = nightLabel,
-                    accent = NazunaViolet,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .clickable(onClick = onOpenSleepRoom),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Text(
+                    text = "✦",
+                    color = accent,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Black,
                 )
-                else -> NightBadge(label = nightLabel, accent = accent)
+                Text(
+                    text = stringResource(tab.labelRes),
+                    color = TextPrimary,
+                    style = MaterialTheme.typography.headlineSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            NightBadge(
+                label = if (tab == MainTab.CHAT) "双档案生效" else nightLabel,
+                accent = if (sleepBarrierActive) VendingCyan else accent,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onOpenSleepRoom),
+            )
+            // Top-right framed Nazuna avatar sticker -> opens Settings Console
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(SurfaceElevated)
+                    .border(1.4.dp, NeonRose.copy(alpha = 0.78f), RoundedCornerShape(11.dp))
+                    .clickable(onClick = onOpenSettings),
+            ) {
+                NightbookSlotImage(
+                    slot = ImageSlot.AVATAR,
+                    prefs = prefs,
+                    contentDescription = "打开设置",
+                    modifier = Modifier.matchParentSize(),
+                    contentScale = ContentScale.Crop,
+                    revision = imageRevision,
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(15.dp)
+                        .clip(RoundedCornerShape(topStart = 6.dp))
+                        .background(BgObsidian.copy(alpha = 0.9f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Settings,
+                        contentDescription = null,
+                        tint = BeerGold,
+                        modifier = Modifier.size(10.dp),
+                    )
+                }
             }
         }
         NightDivider()
     }
 }
 
+/**
+ * Scheme 5 Floating Scrapbook Capsule Dock:
+ * 4 primary tabs (主台 / 账本 / 手帐 / 对话) + centered glowing `+` quick-command orb.
+ */
 @Composable
 internal fun NightBottomDock(
     selected: MainTab,
     onSelect: (MainTab) -> Unit,
+    onQuickAdd: () -> Unit,
 ) {
-    val dockShape = RoundedCornerShape(26.dp)
+    val dockShape = RoundedCornerShape(28.dp)
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .background(
                 Brush.verticalGradient(
-                    listOf(Color.Transparent, BgObsidian.copy(alpha = 0.94f)),
+                    listOf(Color.Transparent, BgObsidian.copy(alpha = 0.96f)),
                 ),
             )
             .navigationBarsPadding()
@@ -178,68 +227,121 @@ internal fun NightBottomDock(
     ) {
         Surface(
             shape = dockShape,
-            color = SurfaceNight.copy(alpha = 0.96f),
+            color = SurfaceNight.copy(alpha = 0.97f),
             shadowElevation = 14.dp,
-            border = BorderStroke(0.85.dp, BorderSubtle),
+            border = BorderStroke(1.2.dp, NeonRose.copy(alpha = 0.42f)),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .selectableGroup()
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                MainTab.entries.forEach { tab ->
-                    val active = tab == selected
-                    val pillBg by animateColorAsState(
-                        targetValue = if (active) tab.accent.copy(alpha = 0.16f) else Color.Transparent,
-                        animationSpec = tween(180),
-                        label = "dock-pill",
-                    )
-                    val contentTint by animateColorAsState(
-                        targetValue = if (active) tab.accent else TextMuted,
-                        animationSpec = tween(180),
-                        label = "dock-tint",
-                    )
-                    Column(
+                DockTabButton(
+                    tab = MainTab.HOME,
+                    active = selected == MainTab.HOME,
+                    onClick = { onSelect(MainTab.HOME) },
+                    modifier = Modifier.weight(1f),
+                )
+                DockTabButton(
+                    tab = MainTab.BILLS,
+                    active = selected == MainTab.BILLS,
+                    onClick = { onSelect(MainTab.BILLS) },
+                    modifier = Modifier.weight(1f),
+                )
+
+                // Centered Glowing Star '+' Quick-Command Orb
+                Box(
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Surface(
+                        onClick = onQuickAdd,
+                        shape = CircleShape,
+                        color = Color.Transparent,
+                        shadowElevation = 8.dp,
+                        border = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.35f)),
                         modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(18.dp))
-                            .selectable(
-                                selected = active,
-                                role = Role.Tab,
-                                onClick = { onSelect(tab) },
-                            )
-                            .padding(vertical = 3.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.linearGradient(listOf(VendingCyan, NazunaViolet, NeonRose)),
+                            ),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .width(46.dp)
-                                .height(28.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(pillBg),
-                            contentAlignment = Alignment.Center,
-                        ) {
+                        Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = if (active) tab.filledIcon else tab.outlinedIcon,
-                                contentDescription = null,
-                                modifier = Modifier.size(19.dp),
-                                tint = contentTint,
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "快捷指令",
+                                tint = BgObsidian,
+                                modifier = Modifier.size(25.dp),
                             )
                         }
-                        Text(
-                            text = stringResource(tab.labelRes),
-                            color = if (active) tab.accent else TextSecondary,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
                     }
                 }
+
+                DockTabButton(
+                    tab = MainTab.NOTES,
+                    active = selected == MainTab.NOTES,
+                    onClick = { onSelect(MainTab.NOTES) },
+                    modifier = Modifier.weight(1f),
+                )
+                DockTabButton(
+                    tab = MainTab.CHAT,
+                    active = selected == MainTab.CHAT,
+                    onClick = { onSelect(MainTab.CHAT) },
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun DockTabButton(
+    tab: MainTab,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val pillBg by animateColorAsState(
+        targetValue = if (active) tab.accent else Color.Transparent,
+        animationSpec = tween(180),
+        label = "dock-pill",
+    )
+    val contentTint by animateColorAsState(
+        targetValue = if (active) BgObsidian else TextSecondary,
+        animationSpec = tween(180),
+        label = "dock-tint",
+    )
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(pillBg)
+            .selectable(
+                selected = active,
+                role = Role.Tab,
+                onClick = onClick,
+            )
+            .padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Icon(
+            imageVector = if (active) tab.filledIcon else tab.outlinedIcon,
+            contentDescription = null,
+            modifier = Modifier.size(19.dp),
+            tint = contentTint,
+        )
+        Text(
+            text = stringResource(tab.labelRes),
+            color = contentTint,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+            fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -258,33 +360,33 @@ internal fun NightTopNotice(
         enter = fadeIn() + slideInVertically(initialOffsetY = { -it / 2 }),
         exit = fadeOut() + slideOutVertically(targetOffsetY = { -it / 2 }),
     ) {
-        val shape = RoundedCornerShape(22.dp)
+        val shape = RoundedCornerShape(14.dp)
         Surface(
             color = SurfaceElevated.copy(alpha = 0.98f),
             shape = shape,
             shadowElevation = 14.dp,
-            border = BorderStroke(0.9.dp, BorderHairline),
+            border = BorderStroke(1.2.dp, NeonRose.copy(alpha = 0.65f)),
         ) {
             Row(
                 modifier = Modifier.padding(start = 8.dp, end = 14.dp, top = 7.dp, bottom = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Image(
-                    painter = painterResource(R.drawable.avatar_nazuna),
+                    painter = painterResource(R.drawable.art_u08_anime_smile),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .border(1.dp, NeonRose.copy(alpha = 0.55f), CircleShape),
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .border(1.dp, BeerGold.copy(alpha = 0.7f), RoundedCornerShape(8.dp)),
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f, fill = false)) {
                     Text(
-                        text = stringResource(R.string.brand_character),
-                        color = NeonRose,
+                        text = "✦ " + stringResource(R.string.brand_character),
+                        color = BeerGold,
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                     )
                     Text(
                         text = displayedText,
@@ -303,7 +405,7 @@ internal fun NightTopNotice(
 internal fun NightBusyDialog(
     title: String,
     message: String,
-    accent: Color = NazunaViolet,
+    accent: Color = NeonRose,
     onCancel: (() -> Unit)? = null,
 ) {
     NightDialog(
@@ -345,17 +447,18 @@ internal fun NightChoiceSheet(
     NightModalSheet(
         title = title,
         subtitle = subtitle,
+        accent = NeonRose,
         onDismiss = onDismiss,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             actions.forEach { action ->
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = SurfaceElevated.copy(alpha = 0.9f),
-                    border = BorderStroke(0.85.dp, BorderSubtle),
+                    shape = RoundedCornerShape(14.dp),
+                    color = BgNightDeep.copy(alpha = 0.85f),
+                    border = BorderStroke(1.1.dp, action.accent.copy(alpha = 0.45f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable(onClick = action.onClick),
                 ) {
                     Row(
@@ -366,8 +469,9 @@ internal fun NightChoiceSheet(
                         Box(
                             modifier = Modifier
                                 .size(38.dp)
-                                .clip(RoundedCornerShape(11.dp))
-                                .background(action.accent.copy(alpha = 0.14f)),
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(action.accent.copy(alpha = 0.16f))
+                                .border(1.dp, action.accent.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(

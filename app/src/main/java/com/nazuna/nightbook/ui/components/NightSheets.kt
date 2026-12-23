@@ -15,8 +15,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -32,20 +30,22 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.nazuna.nightbook.ui.BgNightDeep
 import com.nazuna.nightbook.ui.BgObsidian
-import com.nazuna.nightbook.ui.BorderHairline
 import com.nazuna.nightbook.ui.BorderSubtle
+import com.nazuna.nightbook.ui.NeonRose
 import com.nazuna.nightbook.ui.SurfaceElevated
 import com.nazuna.nightbook.ui.SurfaceNight
 import com.nazuna.nightbook.ui.TextPrimary
 import com.nazuna.nightbook.ui.TextSecondary
+import com.nazuna.nightbook.ui.WashiTapeStrip
 
 /**
- * Unified nocturnal editorial ModalBottomSheet used across editors, readers, pickers,
- * and multi-step interactive flows (bill entry, task breakdown, review reader, whitelist, history).
+ * Scheme 5 Scrapbook ModalBottomSheet:
+ * Top washi-tape handle bar, crisp boxed header strip, dashed dividers, and clean IME-aware footer.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -54,6 +54,7 @@ internal fun NightModalSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    accent: Color = NeonRose,
     dismissEnabled: Boolean = true,
     headerActions: (@Composable RowScope.() -> Unit)? = null,
     footer: (@Composable ColumnScope.() -> Unit)? = null,
@@ -63,20 +64,18 @@ internal fun NightModalSheet(
     ModalBottomSheet(
         onDismissRequest = { if (dismissEnabled) onDismiss() },
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         containerColor = SurfaceNight,
         contentColor = TextPrimary,
-        scrimColor = BgObsidian.copy(alpha = 0.74f),
+        scrimColor = BgObsidian.copy(alpha = 0.78f),
         tonalElevation = 0.dp,
         dragHandle = {
             Box(
-                modifier = Modifier
-                    .padding(top = 12.dp, bottom = 6.dp)
-                    .width(38.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(BorderHairline),
-            )
+                modifier = Modifier.padding(top = 10.dp, bottom = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                WashiTapeStrip(color = accent, width = 62.dp, height = 10.dp, rotation = 0f)
+            }
         },
     ) {
         Column(
@@ -88,18 +87,25 @@ internal fun NightModalSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 12.dp),
+                    .background(BgNightDeep.copy(alpha = 0.55f))
+                    .padding(start = 18.dp, end = 12.dp, top = 8.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = title,
-                        color = TextPrimary,
-                        style = MaterialTheme.typography.titleLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text("✦", color = accent, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = title,
+                            color = TextPrimary,
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     if (!subtitle.isNullOrBlank()) {
                         Text(
                             text = subtitle,
@@ -107,14 +113,15 @@ internal fun NightModalSheet(
                             style = MaterialTheme.typography.labelSmall,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(start = 16.dp),
                         )
                     }
                 }
                 headerActions?.invoke(this)
                 Surface(
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(10.dp),
                     color = SurfaceElevated,
-                    border = BorderStroke(0.75.dp, BorderSubtle),
+                    border = BorderStroke(1.dp, BorderSubtle),
                 ) {
                     IconButton(
                         onClick = onDismiss,
@@ -135,7 +142,7 @@ internal fun NightModalSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false)
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
                 content = content,
             )
             if (footer != null) {
@@ -143,7 +150,8 @@ internal fun NightModalSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                        .background(BgNightDeep.copy(alpha = 0.5f))
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
                     content = footer,
                 )
             } else {
@@ -154,7 +162,7 @@ internal fun NightModalSheet(
 }
 
 /**
- * Unified nocturnal editorial AlertDialog for compact confirmations and status prompts.
+ * Scheme 5 Scrapbook AlertDialog: crisp rectangular-rounded framed confirmation box.
  */
 @Composable
 internal fun NightDialog(
@@ -169,14 +177,20 @@ internal fun NightDialog(
         containerColor = SurfaceElevated,
         titleContentColor = TextPrimary,
         textContentColor = TextSecondary,
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(16.dp),
         tonalElevation = 0.dp,
         title = {
-            Text(
-                text = title,
-                color = TextPrimary,
-                style = MaterialTheme.typography.titleLarge,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text("✦", color = NeonRose, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = title,
+                    color = TextPrimary,
+                    style = MaterialTheme.typography.titleLarge,
+                )
+            }
         },
         text = text,
         confirmButton = confirmButton,

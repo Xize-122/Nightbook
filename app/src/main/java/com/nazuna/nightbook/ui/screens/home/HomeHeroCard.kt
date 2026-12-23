@@ -1,24 +1,21 @@
 package com.nazuna.nightbook.ui.screens
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bedtime
@@ -28,234 +25,234 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.nazuna.nightbook.R
 import com.nazuna.nightbook.data.AppPrefs
 import com.nazuna.nightbook.data.ImageSlot
 import com.nazuna.nightbook.review.NightCounter
+import com.nazuna.nightbook.review.NightLedgerInsights
 import com.nazuna.nightbook.review.NightPhase
+import com.nazuna.nightbook.ui.BeerGold
 import com.nazuna.nightbook.ui.BgNightDeep
 import com.nazuna.nightbook.ui.BgObsidian
-import com.nazuna.nightbook.ui.BorderHairline
-import com.nazuna.nightbook.ui.BorderSubtle
-import com.nazuna.nightbook.ui.NazunaViolet
 import com.nazuna.nightbook.ui.NeonRose
-import com.nazuna.nightbook.ui.NightBadge
+import com.nazuna.nightbook.ui.NightCard
 import com.nazuna.nightbook.ui.NightbookSlotImage
+import com.nazuna.nightbook.ui.PaperCream
+import com.nazuna.nightbook.ui.PaperCreamBorder
+import com.nazuna.nightbook.ui.PaperInkPrimary
+import com.nazuna.nightbook.ui.PaperInkSecondary
+import com.nazuna.nightbook.ui.PaperStubCard
+import com.nazuna.nightbook.ui.PolaroidFrame
 import com.nazuna.nightbook.ui.TextPrimary
 import com.nazuna.nightbook.ui.TextSecondary
 import com.nazuna.nightbook.ui.VendingCyan
 
+private data class PolaroidArtItem(
+    @DrawableRes val res: Int,
+    val label: String,
+    val contentScale: ContentScale = ContentScale.Crop,
+)
+
+private val curatedPolaroids = listOf(
+    PolaroidArtItem(R.drawable.art_u03_kuji_star, "星空比耶"),
+    PolaroidArtItem(R.drawable.art_u01_vending, "售货机之夜"),
+    PolaroidArtItem(R.drawable.art_u08_anime_smile, "深夜卖萌"),
+    PolaroidArtItem(R.drawable.art_u02_sketch_claw, "线稿 · 黑甲"),
+    PolaroidArtItem(R.drawable.art_u06_sketch_shirt, "线稿 · 衬衫"),
+    PolaroidArtItem(R.drawable.art_u07_sketch_breeze, "线稿 · 晚风"),
+)
+
+/**
+ * Scheme 5 Asymmetric Scrapbook Cover Spread:
+ * Left: Interactive tap-to-flip Polaroid frame cycling through the user's 6 curated official
+ * Nazuna artworks (U03/U01/U08/U02/U06/U07).
+ * Right: Strictly isolated Warm Cream Paper Spend Receipt Stub (top) + Midnight Screen &
+ * Quick Chat/Sleep Box (bottom).
+ */
 @Composable
-internal fun CharacterHero(
+internal fun HomeScrapbookHero(
     prefs: AppPrefs,
     phase: NightPhase,
     nightNumber: Int,
-    bubbleText: String,
-    onClick: () -> Unit,
+    spendYuan: Double,
+    spendValue: String,
+    screenValue: String,
+    onOpenChat: () -> Unit,
     onOpenSleepRoom: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(24.dp)
     val hasCustomAvatar = remember(prefs) { prefs.hasCustomImage(ImageSlot.AVATAR) }
     val episodeText = remember(nightNumber) { NightCounter.formatEpisode(nightNumber) }
+    var photoIndex by rememberSaveable { mutableIntStateOf(0) }
+    val currentArt = curatedPolaroids[photoIndex % curatedPolaroids.size]
+    val beerCans = remember(spendYuan, prefs.beerCanPriceYuan) {
+        NightLedgerInsights.formatBeerCans(spendYuan, prefs.beerCanPriceYuan)
+    }
 
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(226.dp)
-            .clip(shape)
-            .clickable(onClick = onClick),
-        shape = shape,
-        color = BgNightDeep.copy(alpha = 0.96f),
-        border = BorderStroke(
-            0.9.dp,
-            Brush.verticalGradient(
-                listOf(
-                    Color.White.copy(alpha = 0.14f),
-                    BorderHairline.copy(alpha = 0.72f),
-                ),
-            ),
-        ),
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(11.dp),
+        verticalAlignment = Alignment.Top,
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            // Cinematic nocturnal moon halo canvas behind Nazuna
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                drawRect(
-                    brush = Brush.horizontalGradient(
-                        listOf(
-                            BgObsidian.copy(alpha = 0.96f),
-                            Color(0xFF14122D).copy(alpha = 0.90f),
-                            Color(0xFF1F1435).copy(alpha = 0.84f),
-                        ),
-                    ),
-                )
-                val moonCenter = Offset(size.width * 0.80f, size.height * 0.40f)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            NazunaViolet.copy(alpha = 0.34f),
-                            NeonRose.copy(alpha = 0.12f),
-                            Color.Transparent,
-                        ),
-                        center = moonCenter,
-                        radius = size.height * 0.74f,
-                    ),
-                    radius = size.height * 0.74f,
-                    center = moonCenter,
-                )
-                drawCircle(
-                    color = Color(0xFFF2E9FF).copy(alpha = 0.12f),
-                    radius = size.height * 0.28f,
-                    center = moonCenter,
-                )
-                listOf(
-                    Offset(size.width * 0.56f, size.height * 0.17f),
-                    Offset(size.width * 0.66f, size.height * 0.12f),
-                    Offset(size.width * 0.92f, size.height * 0.20f),
-                ).forEachIndexed { idx, pt ->
-                    drawCircle(
-                        color = if (idx == 0) VendingCyan.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.45f),
-                        radius = (if (idx == 0) 2.2f else 1.4f) * density,
-                        center = pt,
-                    )
-                }
-            }
-
-            if (!hasCustomAvatar) {
-                Image(
-                    painter = painterResource(R.drawable.nazuna_stand),
+        // Left: Interactive Cream Polaroid Frame
+        PolaroidFrame(
+            caption = if (hasCustomAvatar) {
+                "✦ ${prefs.characterPersona.name} · $episodeText"
+            } else {
+                "✦ ${currentArt.label} (${photoIndex % curatedPolaroids.size + 1}/${curatedPolaroids.size})"
+            },
+            tapeColor = NeonRose,
+            imageHeight = 192.dp,
+            onClick = if (hasCustomAvatar) onOpenChat else {
+                { photoIndex = (photoIndex + 1) % curatedPolaroids.size }
+            },
+            modifier = Modifier.weight(0.47f),
+        ) {
+            if (hasCustomAvatar) {
+                NightbookSlotImage(
+                    slot = ImageSlot.AVATAR,
+                    prefs = prefs,
                     contentDescription = stringResource(R.string.avatar_description),
+                    modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
-                    alignment = Alignment.TopCenter,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .width(154.dp)
-                        .fillMaxHeight()
-                        .padding(top = 8.dp, end = 2.dp),
                 )
             } else {
+                Image(
+                    painter = painterResource(currentArt.res),
+                    contentDescription = currentArt.label,
+                    contentScale = currentArt.contentScale,
+                    alignment = Alignment.TopCenter,
+                    modifier = Modifier.fillMaxSize(),
+                )
                 Box(
                     modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = 16.dp)
-                        .size(110.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .border(1.dp, NazunaViolet.copy(alpha = 0.45f), RoundedCornerShape(20.dp)),
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(BgObsidian.copy(alpha = 0.72f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
                 ) {
-                    NightbookSlotImage(
-                        slot = ImageSlot.AVATAR,
-                        prefs = prefs,
-                        contentDescription = stringResource(R.string.avatar_description),
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop,
+                    Text(
+                        text = "点我换图",
+                        color = BeerGold,
+                        style = MaterialTheme.typography.labelSmall,
                     )
                 }
             }
+        }
 
-            // Soft left-side legibility vignette
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.horizontalGradient(
-                            0.0f to BgObsidian.copy(alpha = 0.55f),
-                            0.60f to BgObsidian.copy(alpha = 0.25f),
-                            1.0f to Color.Transparent,
-                        ),
-                    ),
-            )
-
-            Column(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .fillMaxWidth(if (hasCustomAvatar) 0.65f else 0.64f)
-                    .fillMaxHeight()
-                    .padding(start = 16.dp, top = 15.dp, bottom = 14.dp, end = 6.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
+        // Right: Two cleanly isolated stacked boxes
+        Column(
+            modifier = Modifier
+                .weight(0.53f)
+                .padding(top = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            // Top Box: Warm Cream Paper Spend Receipt Stub
+            PaperStubCard(
+                paperColor = PaperCream,
+                borderColor = PaperCreamBorder,
+                washiTape = VendingCyan,
+                perforatedTop = true,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        NightBadge(label = episodeText, accent = NazunaViolet)
-                        if (prefs.sleepRoomActive) {
-                            NightBadge(label = "结界中", accent = VendingCyan)
-                        }
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(NeonRose),
-                        )
-                        Text(
-                            text = prefs.characterPersona.name,
-                            color = TextPrimary,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "· ${phase.badge.removePrefix("☽ ").removePrefix("☾ ").trim()}",
-                            color = TextSecondary,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
+                Text(
+                    text = "★ 今夜消费小票",
+                    color = Color(0xFFC4387A),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = spendValue,
+                    color = PaperInkPrimary,
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontWeight = FontWeight.Black,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = "≈ $beerCans · $episodeText",
+                    color = PaperInkSecondary,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
 
-                // Editorial quote box
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = BgObsidian.copy(alpha = 0.72f),
-                    border = BorderStroke(0.75.dp, BorderSubtle),
+            // Bottom Box: Screen Time & Roof/Sleep Quick Entry
+            NightCard(
+                borderColor = VendingCyan.copy(alpha = 0.45f),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 11.dp),
+            ) {
+                Row(
                     modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = bubbleText,
-                        color = TextPrimary.copy(alpha = 0.94f),
-                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
-                        maxLines = 4,
+                        text = "☽ 今日屏幕",
+                        color = VendingCyan,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = phase.badge.removePrefix("☽ ").removePrefix("☾ ").trim(),
+                        color = TextSecondary,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
                     )
                 }
-
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = screenValue,
+                    color = TextPrimary,
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(9.dp))
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     HeroActionPill(
                         icon = Icons.Outlined.Forum,
-                        label = "去天台聊",
+                        label = "天台聊",
                         accent = NeonRose,
-                        onClick = onClick,
+                        filled = true,
+                        onClick = onOpenChat,
+                        modifier = Modifier.weight(1f),
                     )
                     HeroActionPill(
                         icon = Icons.Outlined.Bedtime,
                         label = "陪睡屋",
-                        accent = NazunaViolet,
+                        accent = VendingCyan,
+                        filled = false,
                         onClick = onOpenSleepRoom,
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
@@ -265,35 +262,39 @@ internal fun CharacterHero(
 
 @Composable
 private fun HeroActionPill(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     accent: Color,
+    filled: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Surface(
-        shape = RoundedCornerShape(50),
-        color = accent.copy(alpha = 0.14f),
-        border = BorderStroke(0.75.dp, accent.copy(alpha = 0.34f)),
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
+        shape = RoundedCornerShape(9.dp),
+        color = if (filled) accent else BgNightDeep.copy(alpha = 0.85f),
+        border = BorderStroke(1.dp, accent.copy(alpha = if (filled) 0.95f else 0.5f)),
+        modifier = modifier
+            .clip(RoundedCornerShape(9.dp))
             .clickable(onClick = onClick),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.5.dp),
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.Center,
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = accent,
+                tint = if (filled) BgObsidian else accent,
                 modifier = Modifier.size(13.dp),
             )
+            Spacer(Modifier.size(3.dp))
             Text(
                 text = label,
-                color = accent,
+                color = if (filled) BgObsidian else accent,
                 style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
             )
         }
     }

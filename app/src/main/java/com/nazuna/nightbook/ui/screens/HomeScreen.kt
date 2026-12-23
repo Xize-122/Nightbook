@@ -19,14 +19,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.FilterChip
@@ -38,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,9 +65,11 @@ import com.nazuna.nightbook.ui.BeerGold
 import com.nazuna.nightbook.ui.BorderHairline
 import com.nazuna.nightbook.ui.NazunaViolet
 import com.nazuna.nightbook.ui.NeonRose
-import com.nazuna.nightbook.ui.NightSectionHeader
+import com.nazuna.nightbook.ui.NightBadge
 import com.nazuna.nightbook.ui.TextSecondary
+import com.nazuna.nightbook.ui.VendingCyan
 import com.nazuna.nightbook.ui.components.NightEmptyState
+import com.nazuna.nightbook.ui.components.ScrapbookSectionBox
 import com.nazuna.nightbook.ui.components.nightChipBorder
 import com.nazuna.nightbook.ui.components.nightChipColors
 import com.nazuna.nightbook.ui.rememberLocalClock
@@ -187,14 +187,18 @@ internal fun HomeScreen(
     val copySuccess = stringResource(R.string.home_copy_success)
     val copyEmpty = stringResource(R.string.home_copy_empty)
 
+    val doneTaskCount = tasks.count { it.status == "DONE" }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 96.dp),
+        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        item(key = "home-title") {
+        // Box 1: Date, Night Episode & Live Status Tags
+        item(key = "home-status-box") {
             HomeStatusStrip(
                 today = today,
+                nightNumber = currentNightNumber,
                 bloodFlavor = todayBloodFlavor,
                 todayBgms = todayBgms,
                 prefs = prefs,
@@ -211,28 +215,27 @@ internal fun HomeScreen(
             }
         }
 
-        item(key = "home-hero") {
-            CharacterHero(
+        // Box 2: Scheme 5 Asymmetric Scrapbook Cover (Polaroid + Warm Paper Spend Stub + Screen Box)
+        item(key = "home-scrapbook-hero") {
+            HomeScrapbookHero(
                 prefs = prefs,
                 phase = nightPhase,
                 nightNumber = currentNightNumber,
-                bubbleText = bubbleText,
-                onClick = onOpenChat,
-                onOpenSleepRoom = onOpenSleepRoom,
-            )
-        }
-
-        item(key = "home-metrics") {
-            HomeMetricsRow(
+                spendYuan = expense24h,
                 spendValue = stringResource(R.string.home_money_format, formatHomeMoney(expense24h)),
                 screenValue = phoneStats?.let {
                     stringResource(R.string.home_minutes_format, it.todayScreenMinutes)
                 } ?: "—",
+                onOpenChat = onOpenChat,
+                onOpenSleepRoom = onOpenSleepRoom,
             )
         }
 
-        item(key = "home-review-actions") {
+        // Box 3: Dashed Scrapbook Note & Quick Review Box
+        item(key = "home-review-box") {
             HomeQuickReviewCard(
+                speakerName = prefs.characterPersona.name,
+                bubbleText = bubbleText,
                 manualReviewRunning = manualReviewRunning,
                 nextPreview = latestReview?.nextPreview?.trim().orEmpty(),
                 onOpenPhaseReview = onOpenPhaseReview,
@@ -241,12 +244,16 @@ internal fun HomeScreen(
             )
         }
 
-        item(key = "home-tasks-heading") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                NightSectionHeader(
-                    title = stringResource(R.string.home_tasks_title),
-                    accent = NazunaViolet,
-                    trailing = {
+        // Box 4: Strictly Isolated Tasks Scrapbook Box
+        item(key = "home-tasks-box") {
+            ScrapbookSectionBox(
+                title = stringResource(R.string.home_tasks_title),
+                subtitle = if (tasks.isEmpty()) "待安排" else "已完成 $doneTaskCount / ${tasks.size}",
+                accent = VendingCyan,
+                washiTape = VendingCyan,
+                modifier = Modifier.padding(top = 4.dp),
+                trailing = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton(
                             onClick = {
                                 val copied = copyTodos(context = context, tasks = tasks)
@@ -260,15 +267,24 @@ internal fun HomeScreen(
                                 tint = TextSecondary,
                                 modifier = Modifier.size(14.dp),
                             )
-                            Spacer(Modifier.width(4.dp))
+                            Spacer(Modifier.width(3.dp))
                             Text(
                                 text = stringResource(R.string.home_copy_todos),
                                 color = TextSecondary,
                                 style = MaterialTheme.typography.labelMedium,
                             )
                         }
-                    },
-                )
+                        TextButton(
+                            onClick = { addingTodo = true },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                        ) {
+                            Icon(Icons.Outlined.Add, contentDescription = null, tint = VendingCyan, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(2.dp))
+                            Text("新增", color = VendingCyan, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                },
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -278,132 +294,127 @@ internal fun HomeScreen(
                         selected = !tomorrowSelected,
                         onClick = { tomorrowSelected = false },
                         label = { Text(stringResource(R.string.home_tasks_today)) },
-                        shape = RoundedCornerShape(10.dp),
-                        colors = nightChipColors(NazunaViolet),
-                        border = nightChipBorder(!tomorrowSelected, NazunaViolet),
+                        shape = RoundedCornerShape(9.dp),
+                        colors = nightChipColors(VendingCyan),
+                        border = nightChipBorder(!tomorrowSelected, VendingCyan),
                     )
                     FilterChip(
                         selected = tomorrowSelected,
                         onClick = { tomorrowSelected = true },
                         label = { Text(stringResource(R.string.home_tasks_tomorrow)) },
-                        shape = RoundedCornerShape(10.dp),
-                        colors = nightChipColors(NazunaViolet),
-                        border = nightChipBorder(tomorrowSelected, NazunaViolet),
+                        shape = RoundedCornerShape(9.dp),
+                        colors = nightChipColors(VendingCyan),
+                        border = nightChipBorder(tomorrowSelected, VendingCyan),
                     )
-                    Spacer(Modifier.weight(1f))
-                    TextButton(
-                        onClick = { addingTodo = true },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    ) {
-                        Icon(Icons.Outlined.Add, contentDescription = null, tint = NazunaViolet, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(3.dp))
-                        Text("新增待办", color = NazunaViolet)
-                    }
                 }
-            }
-        }
-
-        if (tasks.isEmpty()) {
-            item(key = "home-tasks-empty") {
-                NightEmptyState(
-                    title = stringResource(R.string.home_tasks_empty),
-                    subtitle = "点右上角「新增待办」或右下角快捷按钮记下安排",
-                    icon = Icons.Outlined.CheckCircle,
-                    accent = NazunaViolet,
-                )
-            }
-        } else {
-            val roots = tasks.filter { task -> task.parentId == null || tasks.none { it.id == task.parentId } }
-            items(roots, key = { "task-${it.id}" }) { todo ->
-                var expanded by rememberSaveable(todo.id) { mutableStateOf(false) }
-                val children = tasks.filter { it.parentId == todo.id }
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TaskRow(
-                        todo = todo,
-                        onBreakdown = { breakingDownTodo = todo },
-                        onEdit = { editingTodo = todo },
-                        onNotify = onNotify,
-                        onToggle = { done ->
-                            runHomeDbAction(
-                                scope = scope,
-                                success = if (done) todoDone else todoReopened,
-                                failure = failureMessage,
-                                onNotify = onNotify,
-                            ) {
-                                dao.setTodoStatus(todo.id, if (done) "DONE" else "ACTIVE")
-                            }
-                        },
+                Spacer(Modifier.height(8.dp))
+                if (tasks.isEmpty()) {
+                    NightEmptyState(
+                        title = stringResource(R.string.home_tasks_empty),
+                        subtitle = "点右上角「新增」或底部中央星光「+」快速记下安排",
+                        sketchRes = R.drawable.art_u06_sketch_shirt,
+                        accent = VendingCyan,
                     )
-                    if (children.isNotEmpty()) {
-                        TextButton(
-                            onClick = { expanded = !expanded },
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                        ) {
-                            Icon(
-                                imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                contentDescription = null,
-                                tint = NazunaViolet,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = (if (expanded) "收起" else "展开") + "步骤 ${children.count { it.status == "DONE" }}/${children.size}",
-                                color = NazunaViolet,
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                        }
-                        if (expanded) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(IntrinsicSize.Min)
-                                    .padding(start = 10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(2.dp)
-                                        .fillMaxHeight()
-                                        .clip(RoundedCornerShape(50))
-                                        .background(BorderHairline),
-                                )
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    children.forEach { child ->
-                                        TaskRow(
-                                            todo = child,
-                                            onEdit = { editingTodo = child },
-                                            onNotify = onNotify,
-                                            onToggle = { done ->
-                                                scope.launch {
-                                                    runCatching { dao.setTodoStatus(child.id, if (done) "DONE" else "ACTIVE") }
-                                                        .onFailure { onNotify(failureMessage) }
+                } else {
+                    val roots = tasks.filter { task -> task.parentId == null || tasks.none { it.id == task.parentId } }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        roots.forEach { todo ->
+                            key("task-${todo.id}") {
+                                var expanded by rememberSaveable(todo.id) { mutableStateOf(false) }
+                                val children = tasks.filter { it.parentId == todo.id }
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    TaskRow(
+                                        todo = todo,
+                                        onBreakdown = { breakingDownTodo = todo },
+                                        onEdit = { editingTodo = todo },
+                                        onNotify = onNotify,
+                                        onToggle = { done ->
+                                            runHomeDbAction(
+                                                scope = scope,
+                                                success = if (done) todoDone else todoReopened,
+                                                failure = failureMessage,
+                                                onNotify = onNotify,
+                                            ) {
+                                                dao.setTodoStatus(todo.id, if (done) "DONE" else "ACTIVE")
+                                            }
+                                        },
+                                    )
+                                    if (children.isNotEmpty()) {
+                                        TextButton(
+                                            onClick = { expanded = !expanded },
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                                contentDescription = null,
+                                                tint = NazunaViolet,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                text = (if (expanded) "收起" else "展开") + "步骤 ${children.count { it.status == "DONE" }}/${children.size}",
+                                                color = NazunaViolet,
+                                                style = MaterialTheme.typography.labelMedium,
+                                            )
+                                        }
+                                        if (expanded) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(IntrinsicSize.Min)
+                                                    .padding(start = 10.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(2.dp)
+                                                        .fillMaxHeight()
+                                                        .clip(RoundedCornerShape(50))
+                                                        .background(BorderHairline),
+                                                )
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                                ) {
+                                                    children.forEach { child ->
+                                                        TaskRow(
+                                                            todo = child,
+                                                            onEdit = { editingTodo = child },
+                                                            onNotify = onNotify,
+                                                            onToggle = { done ->
+                                                                scope.launch {
+                                                                    runCatching { dao.setTodoStatus(child.id, if (done) "DONE" else "ACTIVE") }
+                                                                        .onFailure { onNotify(failureMessage) }
+                                                                }
+                                                            },
+                                                        )
+                                                    }
                                                 }
-                                            },
-                                        )
+                                            }
+                                        }
+                                    }
+                                    if (todo.transactionId != null) {
+                                        TextButton(
+                                            onClick = { scope.launch { editingTransaction = dao.transaction(todo.transactionId) } },
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                        ) {
+                                            Icon(Icons.AutoMirrored.Outlined.ReceiptLong, contentDescription = null, tint = BeerGold, modifier = Modifier.size(14.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("打开关联账单", color = BeerGold, style = MaterialTheme.typography.labelMedium)
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                    if (todo.transactionId != null) {
-                        TextButton(
-                            onClick = { scope.launch { editingTransaction = dao.transaction(todo.transactionId) } },
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                        ) {
-                            Icon(Icons.AutoMirrored.Outlined.ReceiptLong, contentDescription = null, tint = BeerGold, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("打开关联账单", color = BeerGold, style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
                 }
             }
         }
 
-        item(key = "home-inbox-heading") {
-            NightSectionHeader(
+        // Box 5: Strictly Isolated Inbox Scrapbook Box
+        item(key = "home-inbox-box") {
+            val totalPending = pendingTransactions.size + pendingTodos.size
+            ScrapbookSectionBox(
                 title = stringResource(R.string.home_inbox_title),
                 subtitle = stringResource(
                     R.string.home_inbox_meta,
@@ -411,53 +422,64 @@ internal fun HomeScreen(
                     pendingTodos.size,
                 ),
                 accent = NeonRose,
-            )
-        }
-
-        if (pendingTransactions.isEmpty() && pendingTodos.isEmpty()) {
-            item(key = "home-inbox-empty") {
-                NightEmptyState(
-                    title = stringResource(R.string.home_inbox_empty),
-                    subtitle = "新捕获的支付候选和 AI 建议事项会先停在这里等你拍板",
-                    icon = Icons.Outlined.Inbox,
-                    accent = NeonRose,
-                )
-            }
-        } else {
-            items(pendingTransactions, key = { "pending-tx-${it.id}" }) { transaction ->
-                PendingTransactionCard(
-                    transaction = transaction,
-                    onEdit = { editingTransaction = transaction },
-                    onConfirm = {
-                        runHomeDbAction(
-                            scope = scope,
-                            success = txConfirmed,
-                            failure = failureMessage,
-                            onNotify = onNotify,
-                        ) {
-                            dao.setTransactionStatus(transaction.id, "CONFIRMED")
+                washiTape = NeonRose,
+                modifier = Modifier.padding(top = 4.dp),
+                trailing = {
+                    if (totalPending > 0) {
+                        NightBadge("$totalPending 待拍板", accent = NeonRose, filled = true)
+                    }
+                },
+            ) {
+                if (pendingTransactions.isEmpty() && pendingTodos.isEmpty()) {
+                    NightEmptyState(
+                        title = stringResource(R.string.home_inbox_empty),
+                        subtitle = "新捕获的支付候选和 AI 建议事项会先停在这里等你拍板",
+                        sketchRes = R.drawable.art_u02_sketch_claw,
+                        accent = NeonRose,
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        pendingTransactions.forEach { transaction ->
+                            key("pending-tx-${transaction.id}") {
+                                PendingTransactionCard(
+                                    transaction = transaction,
+                                    onEdit = { editingTransaction = transaction },
+                                    onConfirm = {
+                                        runHomeDbAction(
+                                            scope = scope,
+                                            success = txConfirmed,
+                                            failure = failureMessage,
+                                            onNotify = onNotify,
+                                        ) {
+                                            dao.setTransactionStatus(transaction.id, "CONFIRMED")
+                                        }
+                                    },
+                                    onIgnore = {
+                                        runHomeDbAction(
+                                            scope = scope,
+                                            success = txIgnored,
+                                            failure = failureMessage,
+                                            onNotify = onNotify,
+                                        ) {
+                                            dao.setTransactionStatus(transaction.id, "IGNORED")
+                                        }
+                                    },
+                                )
+                            }
                         }
-                    },
-                    onIgnore = {
-                        runHomeDbAction(
-                            scope = scope,
-                            success = txIgnored,
-                            failure = failureMessage,
-                            onNotify = onNotify,
-                        ) {
-                            dao.setTransactionStatus(transaction.id, "IGNORED")
+                        pendingTodos.forEach { todo ->
+                            key("pending-todo-${todo.id}") {
+                                PendingTodoCard(
+                                    todo = todo,
+                                    today = today,
+                                    dao = dao,
+                                    onEdit = { editingTodo = todo },
+                                    onNotify = onNotify,
+                                )
+                            }
                         }
-                    },
-                )
-            }
-            items(pendingTodos, key = { "pending-todo-${it.id}" }) { todo ->
-                PendingTodoCard(
-                    todo = todo,
-                    today = today,
-                    dao = dao,
-                    onEdit = { editingTodo = todo },
-                    onNotify = onNotify,
-                )
+                    }
+                }
             }
         }
     }

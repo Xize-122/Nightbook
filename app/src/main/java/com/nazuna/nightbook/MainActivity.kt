@@ -63,13 +63,13 @@ import com.nazuna.nightbook.service.NightWatchService
 import com.nazuna.nightbook.ui.BeerGold
 import com.nazuna.nightbook.ui.BgObsidian
 import com.nazuna.nightbook.ui.BillImageDialog
-import com.nazuna.nightbook.ui.ExpandableActionMenu
 import com.nazuna.nightbook.ui.MidnightSkyBackdrop
 import com.nazuna.nightbook.ui.NazunaViolet
 import com.nazuna.nightbook.ui.NeonRose
 import com.nazuna.nightbook.ui.NightbookSlotImage
 import com.nazuna.nightbook.ui.NightbookTheme
 import com.nazuna.nightbook.ui.QuickBillDialog
+import com.nazuna.nightbook.ui.QuickCommandSheet
 import com.nazuna.nightbook.ui.SleepRoomOverlay
 import com.nazuna.nightbook.ui.components.ChoiceSheetAction
 import com.nazuna.nightbook.ui.components.MainTab
@@ -427,14 +427,17 @@ class MainActivity : ComponentActivity() {
         val prefs = remember(context) { AppPrefs(context.applicationContext) }
         val pageStates = rememberSaveableStateHolder()
         var selectedTabIndex by rememberSaveable { mutableIntStateOf(MainTab.HOME.ordinal) }
+        var settingsOpen by rememberSaveable { mutableStateOf(false) }
+        var quickMenuOpen by rememberSaveable { mutableStateOf(false) }
         var chatVisited by rememberSaveable { mutableStateOf(false) }
         var imageRevision by rememberSaveable { mutableIntStateOf(0) }
         val tabs = MainTab.entries
         val selected = tabs[selectedTabIndex.coerceIn(tabs.indices)]
-        val chatVisible = selected == MainTab.CHAT
+        val chatVisible = !settingsOpen && selected == MainTab.CHAT
 
         fun selectTab(tab: MainTab) {
-            if (selected != tab) focusManager.clearFocus(force = true)
+            if (selected != tab || settingsOpen) focusManager.clearFocus(force = true)
+            settingsOpen = false
             selectedTabIndex = tab.ordinal
             if (tab == MainTab.CHAT) chatVisited = true
             if (tab == MainTab.HOME) refreshReviewState()
@@ -445,7 +448,14 @@ class MainActivity : ComponentActivity() {
             selectTab(tabs[target.coerceIn(tabs.indices)])
             requestedTabOrdinal = null
         }
-        BackHandler(enabled = selected != MainTab.HOME) { selectTab(MainTab.HOME) }
+        BackHandler(enabled = settingsOpen || selected != MainTab.HOME) {
+            if (settingsOpen) {
+                focusManager.clearFocus(force = true)
+                settingsOpen = false
+            } else {
+                selectTab(MainTab.HOME)
+            }
+        }
 
         val notice = neonNotice
         LaunchedEffect(notice?.id) {
@@ -462,98 +472,114 @@ class MainActivity : ComponentActivity() {
                 slot = ImageSlot.BACKGROUND,
                 prefs = prefs,
                 contentDescription = null,
-                modifier = Modifier.matchParentSize().alpha(nightPhase.backdropAlpha),
+                modifier = Modifier.matchParentSize().alpha(nightPhase.backdropAlpha * 0.72f),
                 contentScale = ContentScale.Crop,
                 revision = imageRevision,
             )
             MidnightSkyBackdrop(Modifier.matchParentSize(), phase = nightPhase)
-            Column(Modifier.fillMaxSize()) {
-                NightTopBar(
-                    tab = selected,
-                    phase = nightPhase,
-                    sleepBarrierActive = prefs.sleepRoomActive,
-                    onOpenSleepRoom = { openSleepRoom() },
+            if (settingsOpen) {
+                SettingsScreen(
+                    permissionRefreshTick = permissionRefreshTick,
+                    onNotify = ::showNotice,
+                    onArtChanged = { imageRevision++ },
+                    onBack = {
+                        focusManager.clearFocus(force = true)
+                        settingsOpen = false
+                    },
+                    onOpenScreenshotInbox = {
+                        ledgerInboxRequest++
+                        selectTab(MainTab.BILLS)
+                    },
                 )
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    if (chatVisited || chatVisible) {
-                        val attachment = chatAttachment
-                        // Keep an in-flight reply and its draft alive across tab changes.
-                        Box(Modifier.matchParentSize().layout { measurable, constraints ->
-                            val chat = measurable.measure(constraints)
-                            layout(chat.width, chat.height) { if (chatVisible) chat.placeRelative(0, 0) }
-                        }) {
-                            NazunaChatScreen(
-                                onNotify = ::showNotice,
-                                visible = chatVisible,
-                                initialImageUri = attachment?.imageUri,
-                                initialTableMd = attachment?.tableMd,
-                                initialTableName = attachment?.tableName,
-                                onInitialAttachmentHandled = {
-                                    if (chatAttachment === attachment) chatAttachment = null
-                                },
-                            )
+            } else {
+                Column(Modifier.fillMaxSize()) {
+                    NightTopBar(
+                        tab = selected,
+                        phase = nightPhase,
+                        sleepBarrierActive = prefs.sleepRoomActive,
+                        prefs = prefs,
+                        imageRevision = imageRevision,
+                        onOpenSleepRoom = { openSleepRoom() },
+                        onOpenSettings = {
+                            focusManager.clearFocus(force = true)
+                            settingsOpen = true
+                        },
+                    )
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        if (chatVisited || chatVisible) {
+                            val attachment = chatAttachment
+                            // Keep an in-flight reply and its draft alive across tab changes.
+                            Box(Modifier.matchParentSize().layout { measurable, constraints ->
+                                val chat = measurable.measure(constraints)
+                                layout(chat.width, chat.height) { if (chatVisible) chat.placeRelative(0, 0) }
+                            }) {
+                                NazunaChatScreen(
+                                    onNotify = ::showNotice,
+                                    visible = chatVisible,
+                                    initialImageUri = attachment?.imageUri,
+                                    initialTableMd = attachment?.tableMd,
+                                    initialTableName = attachment?.tableName,
+                                    onInitialAttachmentHandled = {
+                                        if (chatAttachment === attachment) chatAttachment = null
+                                    },
+                                )
+                            }
+                        }
+                        if (!chatVisible) pageStates.SaveableStateProvider(selected.name) {
+                            when (selected) {
+                                MainTab.HOME -> HomeScreen(
+                                    reviewFailureReason = reviewFailureReason,
+                                    reviewCatchUpRunning = reviewCatchUpRunning,
+                                    onRetryReview = ::retryReview,
+                                    onNotify = ::showNotice,
+                                    onOpenChat = { openChat() },
+                                    manualReviewRunning = manualReviewRunning,
+                                    onOpenPhaseReview = { phaseReview = PhaseReviewInput() },
+                                    onRunDailyReview = { runManualReview(null) },
+                                    onOpenReviewHistory = ::openReviewHistory,
+                                    onOpenSleepRoom = { openSleepRoom() },
+                                )
+                                MainTab.BILLS -> RecordsScreen(
+                                    onNotify = ::showNotice,
+                                    inboxRequest = ledgerInboxRequest,
+                                    onInboxRequestHandled = { ledgerInboxRequest = 0 },
+                                    onOpenScreenshot = { uri -> prepareBillImage(uri, getString(R.string.screenshot_channel)) },
+                                )
+                                MainTab.NOTES -> NotesScreen(
+                                    manualReviewRunning = manualReviewRunning,
+                                    onManualReview = ::runManualReview,
+                                    onOpenPhaseReview = { phaseReview = PhaseReviewInput() },
+                                    onNotify = ::showNotice,
+                                    reviewRequest = stageReviewRequestToken,
+                                    onReviewRequestHandled = { stageReviewRequestToken = 0 },
+                                )
+                                MainTab.CHAT -> Unit
+                            }
                         }
                     }
-                    if (!chatVisible) pageStates.SaveableStateProvider(selected.name) {
-                        when (selected) {
-                            MainTab.HOME -> HomeScreen(
-                                reviewFailureReason = reviewFailureReason,
-                                reviewCatchUpRunning = reviewCatchUpRunning,
-                                onRetryReview = ::retryReview,
-                                onNotify = ::showNotice,
-                                onOpenChat = { openChat() },
-                                manualReviewRunning = manualReviewRunning,
-                                onOpenPhaseReview = { phaseReview = PhaseReviewInput() },
-                                onRunDailyReview = { runManualReview(null) },
-                                onOpenReviewHistory = ::openReviewHistory,
-                                onOpenSleepRoom = { openSleepRoom() },
-                            )
-                            MainTab.BILLS -> RecordsScreen(
-                                onNotify = ::showNotice,
-                                inboxRequest = ledgerInboxRequest,
-                                onInboxRequestHandled = { ledgerInboxRequest = 0 },
-                                onOpenScreenshot = { uri -> prepareBillImage(uri, getString(R.string.screenshot_channel)) },
-                            )
-                            MainTab.NOTES -> NotesScreen(
-                                manualReviewRunning = manualReviewRunning,
-                                onManualReview = ::runManualReview,
-                                onOpenPhaseReview = { phaseReview = PhaseReviewInput() },
-                                onNotify = ::showNotice,
-                                reviewRequest = stageReviewRequestToken,
-                                onReviewRequestHandled = { stageReviewRequestToken = 0 },
-                            )
-                            MainTab.SETTINGS -> SettingsScreen(
-                                permissionRefreshTick = permissionRefreshTick,
-                                onNotify = ::showNotice,
-                                onArtChanged = { imageRevision++ },
-                                onOpenScreenshotInbox = {
-                                    ledgerInboxRequest++
-                                    selectTab(MainTab.BILLS)
-                                },
-                            )
-                            MainTab.CHAT -> Unit
-                        }
-                    }
+                    NightBottomDock(
+                        selected = selected,
+                        onSelect = ::selectTab,
+                        onQuickAdd = { quickMenuOpen = true },
+                    )
                 }
-                NightBottomDock(selected = selected, onSelect = ::selectTab)
             }
-            val hidesPlusMenu = chatVisible || sleepRoomOpen || phaseReview != null || quickExpenseRequested ||
-                billImageUri != null || recognizingImage || newTodoOpen || imageChoiceUri != null ||
-                tableChoiceMd != null || tableParsing
-            ExpandableActionMenu(
-                visible = !hidesPlusMenu,
-                onUploadImage = {
-                    imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                },
-                onUploadTable = {
-                    tablePicker.launch(arrayOf(
-                        "text/csv", "text/tab-separated-values", "text/plain", "text/markdown",
-                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream",
-                    ))
-                },
-                onQuickBill = { openQuickBill() },
-                onNewTodo = { newTodoOpen = true },
-            )
+            if (quickMenuOpen) {
+                QuickCommandSheet(
+                    onUploadImage = {
+                        imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    onUploadTable = {
+                        tablePicker.launch(arrayOf(
+                            "text/csv", "text/tab-separated-values", "text/plain", "text/markdown",
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream",
+                        ))
+                    },
+                    onQuickBill = { openQuickBill() },
+                    onNewTodo = { newTodoOpen = true },
+                    onDismiss = { quickMenuOpen = false },
+                )
+            }
             if (sleepRoomOpen) {
                 SleepRoomOverlay(
                     prefs = prefs,

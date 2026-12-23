@@ -71,11 +71,11 @@ class NightbookWidgetProvider : AppWidgetProvider() {
                 ?.takeIf { it.date == today.toString() }
 
             val portraitRes = when {
-                prefs.sleepRoomActive -> R.drawable.nazuna_face_blush
-                phase == NightPhase.NIGHT_PRIME -> R.drawable.nazuna_face_smug
-                phase == NightPhase.DAY_SLEEP -> R.drawable.avatar_nazuna
-                phase == NightPhase.DAWN_FADE -> R.drawable.nazuna_face_blush
-                else -> R.drawable.avatar_nazuna
+                prefs.sleepRoomActive -> R.drawable.art_u07_sketch_breeze
+                phase == NightPhase.NIGHT_PRIME -> R.drawable.art_u03_kuji_star
+                phase == NightPhase.DAY_SLEEP -> R.drawable.art_u01_vending
+                phase == NightPhase.DAWN_FADE -> R.drawable.art_u08_anime_smile
+                else -> R.drawable.art_u08_anime_smile
             }
             val phaseText = if (prefs.sleepRoomActive) "☽ 陪睡屋结界中" else phase.badge
             val statusLine = when {

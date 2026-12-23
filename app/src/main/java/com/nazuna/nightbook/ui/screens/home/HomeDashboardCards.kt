@@ -1,10 +1,10 @@
 package com.nazuna.nightbook.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,8 +20,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.LocalBar
-import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -33,8 +31,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,18 +40,18 @@ import androidx.compose.ui.unit.dp
 import com.nazuna.nightbook.R
 import com.nazuna.nightbook.data.AppPrefs
 import com.nazuna.nightbook.data.NightBgmEntity
+import com.nazuna.nightbook.review.NightCounter
 import com.nazuna.nightbook.ui.BeerGold
-import com.nazuna.nightbook.ui.BorderHairline
 import com.nazuna.nightbook.ui.DangerCrimson
 import com.nazuna.nightbook.ui.NazunaViolet
 import com.nazuna.nightbook.ui.NeonRose
 import com.nazuna.nightbook.ui.NightBadge
 import com.nazuna.nightbook.ui.NightCard
-import com.nazuna.nightbook.ui.NightSectionHeader
 import com.nazuna.nightbook.ui.TextMuted
 import com.nazuna.nightbook.ui.TextPrimary
 import com.nazuna.nightbook.ui.TextSecondary
 import com.nazuna.nightbook.ui.VendingCyan
+import com.nazuna.nightbook.ui.components.NightDivider
 import com.nazuna.nightbook.ui.components.NightInfoBanner
 import com.nazuna.nightbook.ui.components.nightPrimaryButtonColors
 import java.time.LocalDate
@@ -63,18 +61,34 @@ import java.util.Locale
 @Composable
 internal fun HomeStatusStrip(
     today: LocalDate,
+    nightNumber: Int,
     bloodFlavor: String,
     todayBgms: List<NightBgmEntity>,
     prefs: AppPrefs,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = today.format(DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.SIMPLIFIED_CHINESE)),
-            color = TextSecondary,
-            style = MaterialTheme.typography.labelLarge,
-        )
+    NightCard(
+        contentPadding = PaddingValues(horizontal = 13.dp, vertical = 10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = today.format(DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.SIMPLIFIED_CHINESE)),
+                color = BeerGold,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.ExtraBold,
+            )
+            NightBadge(
+                label = "★ ${NightCounter.formatEpisode(nightNumber)}",
+                accent = NeonRose,
+                filled = true,
+            )
+        }
         val hasSleep = prefs.lastSleepEndedDate == today.toString() && prefs.lastSleepDurationMinutes >= 20
         if (bloodFlavor.isNotBlank() || todayBgms.isNotEmpty() || hasSleep) {
+            Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -103,10 +117,10 @@ internal fun ReviewFailureStrip(
     onRetry: () -> Unit,
 ) {
     NightCard(
-        color = DangerCrimson.copy(alpha = 0.10f),
-        borderColor = DangerCrimson.copy(alpha = 0.35f),
+        color = DangerCrimson.copy(alpha = 0.12f),
+        borderColor = DangerCrimson.copy(alpha = 0.55f),
         accentStrip = DangerCrimson,
-        contentPadding = PaddingValues(14.dp),
+        contentPadding = PaddingValues(13.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -127,12 +141,12 @@ internal fun ReviewFailureStrip(
         Spacer(Modifier.height(4.dp))
         Text(
             text = reason,
-            color = TextPrimary.copy(alpha = 0.85f),
+            color = TextPrimary.copy(alpha = 0.88f),
             style = MaterialTheme.typography.bodySmall,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
         TextButton(
             onClick = onRetry,
             enabled = !running,
@@ -151,120 +165,81 @@ internal fun ReviewFailureStrip(
     }
 }
 
-@Composable
-internal fun HomeMetricsRow(
-    spendValue: String,
-    screenValue: String,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        HomeMetricCard(
-            icon = Icons.Outlined.LocalBar,
-            label = stringResource(R.string.home_spend_24h),
-            value = spendValue,
-            accent = BeerGold,
-            modifier = Modifier.weight(1f),
-        )
-        HomeMetricCard(
-            icon = Icons.Outlined.PhoneAndroid,
-            label = stringResource(R.string.home_screen_today),
-            value = screenValue,
-            accent = VendingCyan,
-            modifier = Modifier.weight(1f),
-        )
-    }
-}
-
-@Composable
-private fun HomeMetricCard(
-    icon: ImageVector,
-    label: String,
-    value: String,
-    accent: Color,
-    modifier: Modifier = Modifier,
-) {
-    NightCard(
-        modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(26.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(accent.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(15.dp),
-                )
-            }
-            Text(
-                text = label,
-                color = TextSecondary,
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Spacer(Modifier.height(10.dp))
-        Text(
-            text = value,
-            color = TextPrimary,
-            style = MaterialTheme.typography.headlineMedium.copy(
-                fontWeight = FontWeight.Bold,
-                fontFeatureSettings = "tnum",
-            ),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
+/**
+ * Scheme 5 Dashed-Border Scrapbook Note & Quick Review Box:
+ * Combines Nazuna's live note/review quote with clean Phase/Daily review triggers inside one
+ * distinctly boxed section.
+ */
 @Composable
 internal fun HomeQuickReviewCard(
+    speakerName: String,
+    bubbleText: String,
     manualReviewRunning: Boolean,
     nextPreview: String,
     onOpenPhaseReview: () -> Unit,
     onRunDailyReview: () -> Unit,
     onOpenReviewHistory: () -> Unit,
 ) {
-    NightCard(Modifier.fillMaxWidth()) {
-        NightSectionHeader(
-            title = "快捷复盘",
-            accent = NazunaViolet,
-            trailing = {
-                TextButton(
-                    onClick = onOpenReviewHistory,
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.History,
-                        contentDescription = null,
-                        tint = VendingCyan,
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text("历史", color = VendingCyan, style = MaterialTheme.typography.labelMedium)
-                }
-            },
-        )
-        Spacer(Modifier.height(12.dp))
+    NightCard(
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        borderColor = BeerGold.copy(alpha = 0.62f),
+        washiTape = BeerGold,
+        dashedBorder = true,
+        contentPadding = PaddingValues(14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Image(
+                painter = painterResource(R.drawable.art_u08_anime_smile),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .border(1.2.dp, NeonRose.copy(alpha = 0.65f), RoundedCornerShape(10.dp)),
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "✦ ${speakerName}的深夜便签",
+                    color = NeonRose,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                Text(
+                    text = bubbleText,
+                    color = TextPrimary,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            TextButton(
+                onClick = onOpenReviewHistory,
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.History,
+                    contentDescription = null,
+                    tint = VendingCyan,
+                    modifier = Modifier.size(15.dp),
+                )
+                Spacer(Modifier.width(3.dp))
+                Text("历史", color = VendingCyan, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        NightDivider()
+        Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(
                 onClick = onOpenPhaseReview,
                 modifier = Modifier
                     .weight(1f)
-                    .height(42.dp),
-                shape = RoundedCornerShape(12.dp),
+                    .height(40.dp),
+                shape = RoundedCornerShape(11.dp),
                 colors = nightPrimaryButtonColors(NazunaViolet),
             ) {
                 Icon(Icons.Outlined.Schedule, contentDescription = null, modifier = Modifier.size(15.dp))
@@ -276,20 +251,20 @@ internal fun HomeQuickReviewCard(
                 enabled = !manualReviewRunning,
                 modifier = Modifier
                     .weight(1f)
-                    .height(42.dp),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(0.85.dp, BorderHairline),
+                    .height(40.dp),
+                shape = RoundedCornerShape(11.dp),
+                border = BorderStroke(1.1.dp, BeerGold.copy(alpha = 0.6f)),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.AutoAwesome,
                     contentDescription = null,
-                    tint = if (manualReviewRunning) TextMuted else TextPrimary,
+                    tint = if (manualReviewRunning) TextMuted else BeerGold,
                     modifier = Modifier.size(15.dp),
                 )
                 Spacer(Modifier.width(5.dp))
                 Text(
                     text = if (manualReviewRunning) "复盘中…" else "全天复盘",
-                    color = if (manualReviewRunning) TextMuted else TextPrimary,
+                    color = if (manualReviewRunning) TextMuted else BeerGold,
                     style = MaterialTheme.typography.labelLarge,
                 )
             }

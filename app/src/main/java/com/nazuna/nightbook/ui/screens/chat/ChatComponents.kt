@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -60,8 +59,9 @@ import com.nazuna.nightbook.R
 import com.nazuna.nightbook.data.AppPrefs
 import com.nazuna.nightbook.data.ChatMessageEntity
 import com.nazuna.nightbook.review.NazunaMood
+import com.nazuna.nightbook.ui.BeerGold
+import com.nazuna.nightbook.ui.BgNightDeep
 import com.nazuna.nightbook.ui.BgObsidian
-import com.nazuna.nightbook.ui.BorderHairline
 import com.nazuna.nightbook.ui.BorderSubtle
 import com.nazuna.nightbook.ui.DangerCrimson
 import com.nazuna.nightbook.ui.MintStatus
@@ -69,7 +69,10 @@ import com.nazuna.nightbook.ui.ModelSelectorBar
 import com.nazuna.nightbook.ui.NazunaViolet
 import com.nazuna.nightbook.ui.NeonRose
 import com.nazuna.nightbook.ui.NightBadge
-import com.nazuna.nightbook.ui.NightCard
+import com.nazuna.nightbook.ui.PaperCream
+import com.nazuna.nightbook.ui.PaperCreamBorder
+import com.nazuna.nightbook.ui.PaperInkPrimary
+import com.nazuna.nightbook.ui.PaperStubCard
 import com.nazuna.nightbook.ui.SurfaceElevated
 import com.nazuna.nightbook.ui.SurfaceNight
 import com.nazuna.nightbook.ui.TextMuted
@@ -78,6 +81,7 @@ import com.nazuna.nightbook.ui.TextSecondary
 import com.nazuna.nightbook.ui.ThoughtDisclosure
 import com.nazuna.nightbook.ui.UserBubbleBg
 import com.nazuna.nightbook.ui.VendingCyan
+import com.nazuna.nightbook.ui.components.NightDivider
 import com.nazuna.nightbook.ui.components.NightEmptyState
 import com.nazuna.nightbook.ui.components.NightModalSheet
 import java.io.File
@@ -98,9 +102,9 @@ internal fun ChatHeaderStrip(
     onBackToday: () -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = SurfaceNight.copy(alpha = 0.90f),
-        border = BorderStroke(0.85.dp, BorderSubtle),
+        shape = RoundedCornerShape(14.dp),
+        color = SurfaceNight.copy(alpha = 0.94f),
+        border = BorderStroke(1.1.dp, NeonRose.copy(alpha = 0.45f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -117,23 +121,25 @@ internal fun ChatHeaderStrip(
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(BgNightDeep)
                         .border(
-                            1.2.dp,
-                            if (liveMood == NazunaMood.BLUSH) NeonRose else NazunaViolet.copy(alpha = 0.6f),
-                            CircleShape,
+                            1.3.dp,
+                            if (liveMood == NazunaMood.BLUSH) NeonRose else VendingCyan.copy(alpha = 0.7f),
+                            RoundedCornerShape(11.dp),
                         ),
                 )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
-                            text = speakerName,
+                            text = "✦ $speakerName",
                             color = TextPrimary,
                             style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -141,6 +147,7 @@ internal fun ChatHeaderStrip(
                             NightBadge(
                                 label = liveMood.label,
                                 accent = if (liveMood == NazunaMood.BLUSH) NeonRose else VendingCyan,
+                                filled = true,
                             )
                         }
                     }
@@ -152,15 +159,22 @@ internal fun ChatHeaderStrip(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                IconButton(onClick = onOpenHistory, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        imageVector = Icons.Outlined.History,
-                        contentDescription = stringResource(R.string.chat_history),
-                        tint = VendingCyan,
-                        modifier = Modifier.size(20.dp),
-                    )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = BgNightDeep,
+                    border = BorderStroke(1.dp, BorderSubtle),
+                ) {
+                    IconButton(onClick = onOpenHistory, modifier = Modifier.size(36.dp)) {
+                        Icon(
+                            imageVector = Icons.Outlined.History,
+                            contentDescription = stringResource(R.string.chat_history),
+                            tint = VendingCyan,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
                 }
             }
+            NightDivider()
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -182,29 +196,36 @@ internal fun ChatHeaderStrip(
     }
 }
 
+/**
+ * Scheme 5 Warm Cream Scrapbook Postcard Greeting using user's U08 smiling claw-hands artwork.
+ */
 @Composable
 internal fun ChatGreetingCard(userAddress: String) {
-    NightCard(
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(14.dp),
+    PaperStubCard(
+        paperColor = PaperCream,
+        borderColor = PaperCreamBorder,
+        washiTape = NeonRose,
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        contentPadding = PaddingValues(13.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Image(
-                painter = painterResource(R.drawable.nazuna_face_blush),
+                painter = painterResource(R.drawable.art_u08_anime_smile),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(50.dp)
-                    .clip(CircleShape)
-                    .border(1.dp, NeonRose.copy(alpha = 0.55f), CircleShape),
+                    .size(width = 76.dp, height = 56.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .border(1.2.dp, PaperCreamBorder, RoundedCornerShape(9.dp)),
             )
             Text(
                 text = stringResource(R.string.ai_chat_greeting, userAddress),
-                color = TextPrimary,
-                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                color = PaperInkPrimary,
+                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
+                fontWeight = FontWeight.Medium,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -222,10 +243,10 @@ internal fun ChatBubble(
 ) {
     val fromUser = message.role == "user"
     val bubbleShape = RoundedCornerShape(
-        topStart = 20.dp,
-        topEnd = 20.dp,
-        bottomStart = if (fromUser) 20.dp else 6.dp,
-        bottomEnd = if (fromUser) 6.dp else 20.dp,
+        topStart = 14.dp,
+        topEnd = 14.dp,
+        bottomStart = if (fromUser) 14.dp else 4.dp,
+        bottomEnd = if (fromUser) 4.dp else 14.dp,
     )
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -239,27 +260,27 @@ internal fun ChatBubble(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .padding(end = 8.dp, bottom = 2.dp)
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .border(1.dp, BorderHairline, CircleShape),
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .border(1.1.dp, NeonRose.copy(alpha = 0.65f), RoundedCornerShape(9.dp)),
             )
         }
         Surface(
             modifier = Modifier.widthIn(max = 312.dp),
             shape = bubbleShape,
-            color = if (fromUser) UserBubbleBg else SurfaceNight.copy(alpha = 0.94f),
+            color = if (fromUser) UserBubbleBg else SurfaceNight.copy(alpha = 0.96f),
             border = BorderStroke(
-                0.85.dp,
-                if (fromUser) NeonRose.copy(alpha = 0.28f) else BorderSubtle,
+                1.1.dp,
+                if (fromUser) BeerGold.copy(alpha = 0.45f) else BorderSubtle,
             ),
         ) {
-            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp)) {
                 if (!fromUser) {
                     Text(
-                        text = speakerName,
+                        text = "✦ $speakerName",
                         color = NeonRose,
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.ExtraBold,
                     )
                     Spacer(Modifier.height(4.dp))
                 }
@@ -267,7 +288,7 @@ internal fun ChatBubble(
                     NightBadge(
                         label = message.attachmentLabel,
                         accent = VendingCyan,
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(7.dp),
                     )
                     Spacer(Modifier.height(6.dp))
                 }
@@ -279,7 +300,8 @@ internal fun ChatBubble(
                 if (!fromUser) {
                     ThoughtDisclosure(text = message.reasoningContent)
                     if (showExtractAction) {
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(6.dp))
+                        NightDivider()
                         TextButton(
                             onClick = onExtractTodo,
                             enabled = !extracting && !extracted,
@@ -317,9 +339,9 @@ internal fun ChatAttachmentPreview(
     onClear: () -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = SurfaceElevated.copy(alpha = 0.94f),
-        border = BorderStroke(0.75.dp, BorderSubtle),
+        shape = RoundedCornerShape(12.dp),
+        color = SurfaceElevated.copy(alpha = 0.96f),
+        border = BorderStroke(1.dp, VendingCyan.copy(alpha = 0.45f)),
         modifier = Modifier
             .fillMaxWidth()
             .padding(bottom = 8.dp),
@@ -334,7 +356,7 @@ internal fun ChatAttachmentPreview(
                     contentDescription = null,
                     modifier = Modifier
                         .size(40.dp)
-                        .clip(RoundedCornerShape(10.dp)),
+                        .clip(RoundedCornerShape(8.dp)),
                     contentScale = ContentScale.Crop,
                 )
                 Spacer(Modifier.width(10.dp))
@@ -371,9 +393,9 @@ internal fun ChatComposerBar(
     onStop: () -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(26.dp),
-        color = SurfaceNight.copy(alpha = 0.96f),
-        border = BorderStroke(0.9.dp, BorderHairline),
+        shape = RoundedCornerShape(16.dp),
+        color = SurfaceNight.copy(alpha = 0.97f),
+        border = BorderStroke(1.1.dp, NeonRose.copy(alpha = 0.48f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -389,13 +411,14 @@ internal fun ChatComposerBar(
                     enabled = isToday,
                     modifier = Modifier
                         .size(40.dp)
-                        .clip(CircleShape)
-                        .background(SurfaceElevated),
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(SurfaceElevated)
+                        .border(1.dp, BorderSubtle, RoundedCornerShape(11.dp)),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
                         contentDescription = "添加附件",
-                        tint = if (isToday) NeonRose else TextMuted,
+                        tint = if (isToday) BeerGold else TextMuted,
                         modifier = Modifier.size(20.dp),
                     )
                 }
@@ -453,9 +476,9 @@ internal fun ChatComposerBar(
                 if (sending) {
                     Surface(
                         onClick = onStop,
-                        shape = CircleShape,
-                        color = DangerCrimson.copy(alpha = 0.16f),
-                        border = BorderStroke(0.85.dp, DangerCrimson.copy(alpha = 0.6f)),
+                        shape = RoundedCornerShape(11.dp),
+                        color = DangerCrimson.copy(alpha = 0.18f),
+                        border = BorderStroke(1.dp, DangerCrimson.copy(alpha = 0.65f)),
                         modifier = Modifier.size(40.dp),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -471,7 +494,7 @@ internal fun ChatComposerBar(
                     Surface(
                         onClick = onSend,
                         enabled = canSend,
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(11.dp),
                         color = if (canSend) NeonRose else SurfaceElevated,
                         modifier = Modifier.size(40.dp),
                     ) {
@@ -500,13 +523,14 @@ internal fun ChatHistorySheet(
     NightModalSheet(
         title = stringResource(R.string.chat_history_title),
         subtitle = "点选日期回看当晚对话记录",
+        accent = NeonRose,
         onDismiss = onDismiss,
     ) {
         if (historyDates.isEmpty()) {
             NightEmptyState(
                 title = stringResource(R.string.chat_history_empty),
                 subtitle = "和七草荠聊过的每个夜晚都会按日期存放在这里",
-                icon = Icons.Outlined.History,
+                sketchRes = R.drawable.art_u07_sketch_breeze,
                 accent = NeonRose,
             )
         } else {
@@ -520,12 +544,12 @@ internal fun ChatHistorySheet(
                 historyDates.take(30).forEach { date ->
                     val current = date == selectedDate
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (current) NeonRose.copy(alpha = 0.14f) else SurfaceElevated.copy(alpha = 0.78f),
-                        border = BorderStroke(0.8.dp, if (current) NeonRose.copy(alpha = 0.4f) else BorderSubtle),
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (current) NeonRose.copy(alpha = 0.16f) else BgNightDeep.copy(alpha = 0.84f),
+                        border = BorderStroke(1.dp, if (current) NeonRose.copy(alpha = 0.6f) else BorderSubtle),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(12.dp))
                             .clickable { onSelectDate(date) },
                     ) {
                         Row(
@@ -538,7 +562,7 @@ internal fun ChatHistorySheet(
                                     text = formatChatDate(date),
                                     color = if (current) NeonRose else TextPrimary,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
+                                    fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
                                 )
                                 Text(date, color = TextMuted, style = MaterialTheme.typography.labelSmall)
                             }

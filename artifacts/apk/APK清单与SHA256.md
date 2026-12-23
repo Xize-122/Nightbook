@@ -1,7 +1,9 @@
 # APK 清单
 
-当前交付版为 `Nightbook-v0.7.0-debug.apk`（versionCode 28）。
+当前交付版为 `Nightbook-v0.8.0-debug.apk`（versionCode 29）。
 
+- `artifacts/apk/Nightbook-v0.8.0-debug.apk` · 18,923,721 字节 · `8ebc8cf940a5c19d009cf58dbb2a17f0fb82b1f1d9c58e03bf743d64350587e9`
+  - 签名证书 SHA-256：`5033c18ca51a1e5977d525b623d4440b8a52a2a421f7f720c10e5bc77d4d8f36`（与 v0.5.0–v0.7.0 同一签名，可直接覆盖升级，Room 保持 v10）
 - `artifacts/apk/Nightbook-v0.7.0-debug.apk` · 18,339,928 字节 · `5ce69c027cae349175fad51a9a3678f026c9b6142358ef8999dacc82ea519e4f`
   - 签名证书 SHA-256：`5033c18ca51a1e5977d525b623d4440b8a52a2a421f7f720c10e5bc77d4d8f36`（与 v0.5.0–v0.6.3 同一签名，可直接覆盖升级，Room 保持 v10）
 - `artifacts/apk/Nightbook-v0.6.3-debug.apk` · 18,230,004 字节 · `ac35080b6d1ab5c0194e369d214d0390cd78b2f7404ee8e0edde70405154dc17`
